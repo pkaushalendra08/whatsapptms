@@ -21,6 +21,7 @@ import { sectionForPath } from '../app/lib/navigation-state';
 import { useCurrentUser } from './SessionBoundary';
 import { WorkspaceIcon, type WorkspaceIconName } from './WorkspaceIcon';
 import { logout } from '../app/lib/api';
+import { notificationMenuOpened } from '../app/lib/device-push';
 import { showWarningToast } from '../app/lib/customToast';
 import { useCompanies } from '../app/companies/company-workspace';
 import { CompanyPicker } from './CompanyPicker';
@@ -372,7 +373,11 @@ export function DashboardTopbar({
               <button ref={notificationButtonRef} type="button" className="workspace-icon-button relative shrink-0"
                 aria-label={unreadCount ? `${taskUnreadCount ? 'Notifications' : 'Assistance notifications'}, ${unreadCount} unread` : 'Assistance notifications'}
                 aria-controls={notificationId} aria-expanded={notificationOpen}
-                onClick={() => { setProfileOpen(false); setNotificationOpen((open) => !open); }}>
+                onClick={(event) => {
+                  if (!notificationOpen && event.isTrusted) window.dispatchEvent(new Event(notificationMenuOpened));
+                  setProfileOpen(false);
+                  setNotificationOpen((open) => !open);
+                }}>
                 <BellIcon aria-hidden="true" className="size-5" />
                 {unreadCount > 0 ? (
                   <span aria-hidden="true" className="pointer-events-none absolute top-1 right-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-[var(--danger)] px-1 text-[0.625rem] leading-none font-bold text-white tabular-nums">

@@ -10,6 +10,18 @@ import {
 const id = '1e73ceff-9713-4de4-a552-4df92f559dde';
 const secret = 'offline-test-signing-key-with-no-live-value';
 
+function signedBearerWithLifetime(seconds: number) {
+  const [header, body] = issueSessionToken(id, 7).split('.');
+  const claims = JSON.parse(Buffer.from(body, 'base64url').toString());
+  claims.exp = claims.iat + seconds;
+  const payload =
+    header + '.' + Buffer.from(JSON.stringify(claims)).toString('base64url');
+  const signature = createHmac('sha256', secret)
+    .update(payload)
+    .digest('base64url');
+  return 'Bearer ' + payload + '.' + signature;
+}
+
 describe('session credentials', () => {
   const originalSecret = process.env.JWT_SECRET;
 
@@ -46,8 +58,35 @@ describe('session credentials', () => {
     expect(claims).not.toHaveProperty('companyId');
   });
 
-  it('rejects altered, expired and retired bearer formats', () => {
-    const now = jest.spyOn(Date, 'now').mockReturnValue(1000000);
+  it('accepts a new session until the exact 15-day deadline', () => {
+    const start = Date.UTC(2026, 0, 1);
+    const end = Date.UTC(2026, 0, 16);
+    const now = jest.spyOn(Date, 'now').mockReturnValue(start);
+    const bearer = 'Bearer ' + issueSessionToken(id, 7);
+    expect(verifySessionToken(bearer).expiresAt).toEqual(new Date(end));
+    now.mockReturnValue(end - 1);
+    expect(verifySessionToken(bearer).id).toBe(id);
+    now.mockReturnValue(end);
+    expect(() => verifySessionToken(bearer)).toThrow('Unauthorized');
+  });
+
+  it('honors the original expiry of a previously issued 12-hour session', () => {
+    const start = Date.UTC(2026, 0, 1);
+    const end = Date.UTC(2026, 0, 1, 12);
+    const now = jest.spyOn(Date, 'now').mockReturnValue(start);
+    const bearer = signedBearerWithLifetime(12 * 3600);
+    now.mockReturnValue(end - 1);
+    expect(verifySessionToken(bearer).expiresAt).toEqual(new Date(end));
+    now.mockReturnValue(end);
+    expect(() => verifySessionToken(bearer)).toThrow('Unauthorized');
+  });
+
+  it('rejects a signed lifetime longer than 15 days', () => {
+    const bearer = signedBearerWithLifetime(15 * 24 * 3600 + 1);
+    expect(() => verifySessionToken(bearer)).toThrow('Unauthorized');
+  });
+
+  it('rejects altered and retired bearer formats', () => {
     const token = issueSessionToken(id, 7);
     const [header, body] = token.split('.');
     expect(() => verifySessionToken('Bearer ' + token + 'extra')).toThrow(
@@ -61,8 +100,6 @@ describe('session credentials', () => {
     expect(() => verifySessionToken('Bearer ' + legacy)).toThrow(
       'Unauthorized',
     );
-    now.mockReturnValue(1000000 + 12 * 60 * 60 * 1000);
-    expect(() => verifySessionToken('Bearer ' + token)).toThrow('Unauthorized');
   });
 
   it('uses salted bcrypt hashes with 12 rounds and rejects wrong passwords or missing verifiers', async () => {

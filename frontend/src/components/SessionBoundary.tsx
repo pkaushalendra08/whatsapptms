@@ -10,6 +10,7 @@ import {
   synchronizeSession,
 } from '../app/lib/auth';
 import { refreshSession } from '../app/lib/web-session';
+import { watchDevicePush } from '../app/lib/device-push';
 import { sessionIdentity } from '../app/lib/session-store';
 import { canManageTasks } from '../app/lib/roles.mjs';
 import { canAccessWorkspacePath, getWorkspaceLandingPath } from '../app/lib/workspace';
@@ -32,6 +33,9 @@ export function SessionBoundary({ children }: { children: ReactNode }) {
   const [verification, setVerification] = useState<{ identity: string; valid: boolean }>();
   const [attempt, setAttempt] = useState(0);
   const verified = verification?.identity === identity && verification.valid;
+  useEffect(() => {
+    if (verified && session.token) return watchDevicePush(identity, session.token);
+  }, [verified, identity, session.token]);
   const allowed = verified && canAccessWorkspacePath(pathname, session.user?.roles ?? []);
   useEffect(() => {
     window.addEventListener('storage', synchronizeSession);

@@ -12,7 +12,9 @@ let absentVerifier: Promise<string> | undefined;
 const tokenHeader = Buffer.from('{"alg":"HS256","typ":"JWT"}').toString(
   'base64url',
 );
-const lifetime = 12 * 60 * 60;
+const sessionLifetimeSeconds = 15 * 24 * 60 * 60;
+// Previously issued 12-hour JWTs can still be used or revoked until their signed expiry.
+const acceptedLifetimes = new Set([sessionLifetimeSeconds, 12 * 60 * 60]);
 const accountId =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -80,7 +82,7 @@ export function issueSessionToken(id: string, version: number) {
     jti: randomBytes(16).toString('base64url'),
     ver: version,
     iat: issuedAt,
-    exp: issuedAt + lifetime,
+    exp: issuedAt + sessionLifetimeSeconds,
     iss: 'tms',
     aud: 'tms-web',
   };
@@ -122,7 +124,7 @@ export function verifySessionToken(authorization?: string) {
     !Number.isSafeInteger(claims.exp) ||
     claims.iat > now ||
     claims.exp <= now ||
-    claims.exp - claims.iat !== lifetime ||
+    !acceptedLifetimes.has(claims.exp - claims.iat) ||
     claims.iss !== 'tms' ||
     claims.aud !== 'tms-web'
   ) {

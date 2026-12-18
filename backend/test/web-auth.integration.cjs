@@ -364,7 +364,7 @@ async function run() {
     const dateNow = Date.now;
     let expired;
     try {
-      Date.now = () => dateNow() - 13 * 3600 * 1000;
+      Date.now = () => dateNow() - 15 * 24 * 3600 * 1000;
       expired = 'Bearer ' + issueSessionToken(admin.id, 1);
     } finally {
       Date.now = dateNow;

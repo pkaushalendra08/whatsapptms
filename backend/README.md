@@ -173,15 +173,17 @@ supported by its fonts.
 
 Login returns the existing `data.access_token` envelope. The browser treats
 the token as opaque and sends it as a Bearer credential. The API issues
-12-hour HS256 JWTs and checks the current user's active state, role, and
+15-day (360-hour) HS256 JWTs and checks the current user's active state, role, and
 credential version on every authenticated request. New and changed passwords
 use bcrypt with 12 rounds. Password changes invalidate previously issued
 tokens. Legacy scrypt verifiers remain usable and upgrade after a successful
 login when the password meets the bcrypt write limits. Legacy passwords
 over 72 UTF-8 bytes or under 8 characters must be changed by the user before
 the compatibility verifier is retired. Configure a private
-`JWT_SECRET` of at least 32 characters. Rollout requires a fresh sign-in
-because the older token format and browser session keys are retired.
+`JWT_SECRET` of at least 32 characters. Existing 12-hour JWTs expire at their
+original deadline. A new sign-in starts the 15-day period. Session checks do
+not renew it. Push-device registrations and logout revocations use the JWT's
+signed expiry. Browsers using the retired pre-JWT format must sign in again.
 
 The session payload keeps a single role in `roles`. Owner IDs come from
 `users`. Team sessions include authorized `memberships`, the active `companyId`,

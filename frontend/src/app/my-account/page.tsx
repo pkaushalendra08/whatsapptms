@@ -12,7 +12,6 @@ import { parseSessionUser } from '../lib/session-store';
 import { useLatestRequest } from '../lib/useLatestRequest';
 import { getWorkspaceNavItems, routeSection } from '../lib/workspace';
 import { ChangePassword } from './ChangePassword';
-import { PushSettings } from './PushSettings';
 import { GoogleDriveConnect } from './GoogleDriveConnect';
 
 type ProfileStatus = 'loading' | 'unavailable' | 'error';
@@ -115,7 +114,6 @@ export default function MyAccountPage() {
             <GoogleDriveConnect />
           </section>
           {user && <ChangePassword />}
-          {user && <PushSettings key={user.id} />}
         </div>
       </div>
     </main>

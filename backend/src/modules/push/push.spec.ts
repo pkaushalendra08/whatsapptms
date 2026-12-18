@@ -3,6 +3,10 @@ import { failureAction, PushWorker } from './push-worker';
 import type { CoreService } from '../core/core.service';
 import * as webPush from 'web-push';
 import { parseSubscription, pushConfig, pushEndpoint } from './push-transport';
+import * as transport from './push-transport';
+import * as isolation from '../../testing/isolation';
+import * as credentials from '../auth/credentials';
+import { PushController } from './push.controller';
 
 jest.mock('../../database/data-source', () => ({
   ensureDataSourceInitialized: jest.fn(),
@@ -16,6 +20,51 @@ describe('Web Push', () => {
     auth: randomBytes(16).toString('base64url'),
     p256dh: publicKey,
   };
+
+  it('checks the session and optional encryption keys for the current endpoint', async () => {
+    const query = jest
+      .fn()
+      .mockResolvedValueOnce([{}])
+      .mockResolvedValueOnce([]);
+    const controller = new PushController({
+      actor: async () => ({ id: 'user' }),
+      db: async () => ({ query }),
+    } as unknown as CoreService);
+    const config = jest.spyOn(transport, 'pushConfig').mockReturnValue({
+      publicKey,
+      privateKey: 'fixture',
+      subject: 'mailto:test@example.invalid',
+    });
+    const isolated = jest
+      .spyOn(isolation, 'isIsolatedTest')
+      .mockReturnValue(false);
+    const session = jest
+      .spyOn(credentials, 'verifySessionToken')
+      .mockReturnValue({
+        id: 'user',
+        fingerprint: 'session',
+        expiresAt: new Date(),
+        version: 1,
+      });
+    try {
+      expect(await controller.status('fixture', { endpoint })).toEqual({
+        publicKey,
+        subscribed: true,
+      });
+      expect(await controller.status('fixture', { endpoint, keys })).toEqual({
+        publicKey,
+        subscribed: false,
+      });
+      expect(query.mock.calls.map(([, params]) => params)).toEqual([
+        ['user', endpoint, 'session', null, null],
+        ['user', endpoint, 'session', keys.p256dh, keys.auth],
+      ]);
+    } finally {
+      session.mockRestore();
+      isolated.mockRestore();
+      config.mockRestore();
+    }
+  });
 
   it('requires a matching private key and returns no config by default', () => {
     expect(pushConfig({})).toBeNull();

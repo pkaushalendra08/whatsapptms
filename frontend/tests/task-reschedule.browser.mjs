@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { formatNotificationMessage } from '../../backend/src/modules/core/notification-message.ts';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createRescheduleChecks } from './reschedule-create.browser.mjs';
 import { verifyDecisions } from './freeze-decisions.browser.mjs';
@@ -40,7 +41,7 @@ export function createRescheduleBrowser({ company, satelliteCompany, task, super
   const notices = [];
   function addNotice(row, recipient, kind, message) {
     notices.push({ id: 'notice-' + notices.length, companyId: row.companyId, requestId: row.id, taskId: row.taskId,
-      assignmentId: row.assignmentId, taskTitle: row.taskTitle, createdAt: stamp, kind, message, recipient, read: false });
+      assignmentId: row.assignmentId, taskTitle: row.taskTitle, createdAt: stamp, kind, message: formatNotificationMessage(kind, message, row.stage === 'RETURNED_TO_EMPLOYEE' ? 'REPLY' : 'REJECT'), recipient, read: false });
   }
   addNotice(rows.adminNotice, 'supervisor', 'ADMIN_RETURN', rows.adminNotice.adminMessage);
   addNotice(rows.employeeNotice, 'employee', 'SUPERVISOR_MESSAGE', rows.employeeNotice.supervisorMessage);
@@ -155,8 +156,9 @@ export function createRescheduleBrowser({ company, satelliteCompany, task, super
     const { switchRole, tap, select, wait, tab, viewport, evaluate, until, requests, screenshot } = ctx;
     const bell = select('button[aria-label^="Notifications"], button[aria-label^="Assistance notifications"]');
     const list = select('ul[aria-label="Unread reschedule notifications"]');
-    const link = select('a[aria-label="Open Freeze Tasks request for ' + row.taskTitle + '"]');
-    const ack = select('button[aria-label="Mark reschedule notification for ' + row.taskTitle + ' as read"]');
+    const link = select('ul[aria-label="Unread reschedule notifications"] a[href*="requestId=' + row.id + '"]');
+    const displayed = notices.find((notice) => notice.kind === kind && notice.requestId === row.id).message;
+    const ack = select('button[aria-label="Mark as read: ' + displayed + '"]');
     const before = requests.filter((r) => r.path.endsWith('/decision')).length;
     const stage = row.stage;
     await viewport(role === 'supervisor' ? 1366 : 375);

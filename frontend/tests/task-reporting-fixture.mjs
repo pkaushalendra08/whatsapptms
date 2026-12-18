@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { formatNotificationMessage } from '../../backend/src/modules/core/notification-message.ts';
 
 export function createReportingFixture({ task, worker, supervisor, priya, meera, localDate, nextRolloverAt }) {
   const row = task('report-collection', 'Check the delivery boxes', [supervisor, priya], { canForward: true });
@@ -17,7 +18,7 @@ export function createReportingFixture({ task, worker, supervisor, priya, meera,
 
   function notify(person, kind) {
     notices.unshift({ id: 'report-notice-' + (notices.length + 1), companyId: row.companyId, taskId: row.id,
-      assignmentId: person.assignmentId, taskTitle: row.title, kind, createdAt: stamp, read: false });
+      assignmentId: person.assignmentId, taskTitle: row.title, kind, message: formatNotificationMessage(kind, row.title), createdAt: stamp, read: false });
   }
   function move(report, next) {
     if (report.collector?.id === priya.id) notify(report.person, 'REMOVED');

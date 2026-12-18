@@ -3,7 +3,6 @@ export type TaskNoticeKind = 'deletion' | 'reporting' | 'reschedule' | 'assignme
 type NoticeSummary = {
   id: string;
   companyId: string;
-  taskTitle: string;
   message: string;
 };
 
@@ -35,39 +34,33 @@ export function readTaskInbox(kind: TaskNoticeKind, value: unknown, role?: strin
   const seen = new Set<string>();
   for (const notice of inbox.previews) {
     if (!notice || typeof notice !== 'object') return;
-    const { id, companyId, taskTitle } = notice;
-    if (typeof id !== 'string' || !id || typeof companyId !== 'string' || !companyId || typeof taskTitle !== 'string') return;
+    const { id, companyId, message } = notice;
+    if (typeof id !== 'string' || !id || typeof companyId !== 'string' || !companyId ||
+        typeof message !== 'string' || !message.trim()) return;
     if (seen.has(id)) continue;
     seen.add(id);
     if (kind === 'assignment') {
       if (role !== 'EMPLOYEE' && role !== 'SUPERVISOR') return;
       if (notice.kind !== 'ASSIGNED' && (notice.kind !== 'FORWARDED' || role !== 'EMPLOYEE')) return;
-      const { taskId, actorName, referenceId } = notice;
-      if (typeof taskId !== 'string' || !taskId ||
-          typeof actorName !== 'string' || !actorName.trim() ||
-          typeof referenceId !== 'string' || !referenceId.trim()) return;
-      const action = notice.kind === 'ASSIGNED' ? 'Assigned' : 'Forwarded';
-      previews.push({ id, companyId, taskId, taskTitle, message: `${action} by ${actorName} · ${referenceId}` });
+      const { taskId } = notice;
+      if (typeof taskId !== 'string' || !taskId) return;
+      previews.push({ id, companyId, taskId, message });
       continue;
     }
     if (kind === 'reschedule') {
       if (role !== 'EMPLOYEE' && role !== 'SUPERVISOR') return;
       if (notice.kind === 'ADMIN_RETURN' && role !== 'SUPERVISOR') return;
       if (notice.kind !== 'ADMIN_RETURN' && notice.kind !== 'SUPERVISOR_MESSAGE') return;
-      if (typeof notice.requestId !== 'string' || !notice.requestId ||
-          typeof notice.message !== 'string' || !notice.message.trim()) return;
-      previews.push({ id, companyId, taskTitle, kind: notice.kind, requestId: notice.requestId, message: notice.message });
+      if (typeof notice.requestId !== 'string' || !notice.requestId) return;
+      previews.push({ id, companyId, kind: notice.kind, requestId: notice.requestId, message });
       continue;
     }
-    let message: string;
     if (kind === 'deletion') {
       if (notice.actorRole !== 'ADMIN' && notice.actorRole !== 'SUPERVISOR') return;
-      message = `Deleted by ${notice.actorRole === 'ADMIN' ? 'Admin' : 'Supervisor'}`;
     } else {
       if (notice.kind !== 'ADDED' && notice.kind !== 'REMOVED') return;
-      message = notice.kind === 'ADDED' ? 'Please collect this report.' : 'You no longer need to collect this report.';
     }
-    previews.push({ id, companyId, taskTitle, message });
+    previews.push({ id, companyId, message });
   }
   return { unread, previews, ...(tracksChanges && { latestChangeId: typeof latestChangeId === 'string' ? latestChangeId : null }) };
 }

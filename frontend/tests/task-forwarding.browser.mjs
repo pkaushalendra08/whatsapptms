@@ -307,19 +307,19 @@ let failAdminDelete = true;
 const deletionNotificationPath = '/api/task-deletion-notifications';
 const priorAdminDeletionNotice = {
   id: 'notice-for-supervisor', companyId: company.id, taskTitle: 'Verify the archived stock counts',
-  actorRole: 'ADMIN', createdAt: '2031-01-01T12:00:00.000Z',
+  message: 'Task deleted: Verify the archived stock counts', actorRole: 'ADMIN', createdAt: '2031-01-01T12:00:00.000Z',
 };
 const supervisorDeletionNotice = {
   id: 'notice-for-employee', companyId: deletableForwardedTask.companyId, taskTitle: deletableForwardedTask.title,
-  actorRole: 'SUPERVISOR', createdAt: '2031-01-01T13:00:00.000Z',
+  message: 'Task deleted: ' + deletableForwardedTask.title, actorRole: 'SUPERVISOR', createdAt: '2031-01-01T13:00:00.000Z',
 };
 const mockDeletionNotices = { admin: [], supervisor: [priorAdminDeletionNotice], employee: [] };
 const assignmentNotificationPath = '/api/task-assignment-notifications';
 const mockAssignmentNotices = [
   { id: 'assigned-notice', companyId: company.id, taskId: deletableSupervisorTask.id,
-    taskTitle: 'Assigned stock count', kind: 'ASSIGNED', actorName: 'Admin One', referenceId: 'TSK-ASSIGN' },
+    taskTitle: 'Assigned stock count', kind: 'ASSIGNED', message: 'New task assigned: Assigned stock count', actorName: 'Admin One', referenceId: 'TSK-ASSIGN' },
   { id: 'forwarded-notice', companyId: company.id, taskId: deletableForwardedTask.id,
-    taskTitle: 'Forwarded stock count', kind: 'FORWARDED', actorName: 'Preview Supervisor', referenceId: 'TSK-FORWRD' },
+    taskTitle: 'Forwarded stock count', kind: 'FORWARDED', message: 'Task forwarded: Forwarded stock count', actorName: 'Preview Supervisor', referenceId: 'TSK-FORWRD' },
 ];
 
 function deferred() {
@@ -1972,16 +1972,15 @@ scenarios: try {
     const bell = select('button[aria-label^="Notifications"]');
     const inbox = select('ul[aria-label="Unread task assignment notifications"]');
     const deletion = select('ul[aria-label="Unread task deletion notifications"]');
-    const read = select('button[aria-label="Mark assignment notification for Assigned stock count as read"]');
+    const read = select('button[aria-label="Mark as read: New task assigned: Assigned stock count"]');
     const forwarded = `(${inbox})?.querySelector('a[href*="delete-forwarded"]')`;
     await navigate('/tasks');
     await viewport(1366);
     await wait(`(${bell})?.getAttribute('aria-label') === 'Notifications, 3 unread'`);
     await tap(bell);
-    await wait(`(${inbox})?.innerText.includes('Assigned by Admin One') &&
-      (${inbox})?.innerText.includes('Forwarded by Preview Supervisor') &&
-      (${deletion})?.querySelector('strong')?.textContent === ${json(supervisorDeletionNotice.taskTitle)} &&
-      (${deletion}).innerText.includes('Deleted by Supervisor')`);
+    await wait(`(${inbox})?.innerText.includes('New task assigned: Assigned stock count') &&
+      (${inbox})?.innerText.includes('Task forwarded: Forwarded stock count') &&
+      (${deletion})?.querySelector('strong')?.textContent === ${json(supervisorDeletionNotice.message)}`);
     assert.ok(await evaluate(`(${inbox}).querySelector('li').className === (${deletion}).querySelector('li').className`));
     await screenshot('assignment-inbox-desktop');
     await viewport(375);
@@ -2164,8 +2163,8 @@ scenarios: try {
     const bell = select('button[aria-label^="Notifications"],button[aria-label^="Assistance notifications"]');
     const unread = select('ul[aria-label="Unread reporting notifications"]');
     await tap(bell);
-    await wait(`(${unread})?.innerText.includes('Please collect this report.') &&
-      (${unread})?.innerText.includes('You no longer need to collect this report.') && ${mobileWidthFits}`);
+    await wait(`(${unread})?.innerText.includes('Please collect the report for: Check the delivery boxes') &&
+      (${unread})?.innerText.includes('Report collection responsibility removed: Check the delivery boxes') && ${mobileWidthFits}`);
     await screenshot('employee-reporting-notifications-mobile');
     const beforeMark = await evaluate(`(${unread}).querySelectorAll('li').length`);
     await tap(`(${unread}).querySelector('button[title="Mark as read"]')`);
@@ -2340,11 +2339,10 @@ scenarios: try {
     const deleteRequests = () => requests.filter(({ method }) => method === 'DELETE');
     const bell = select('button[aria-label^="Assistance notifications"], button[aria-label^="Notifications"]');
     const taskNotices = select('ul[aria-label="Unread task deletion notifications"]');
-    async function checkDeletionNotice(notice, actorLabel, screenshotName) {
+    async function checkDeletionNotice(notice, screenshotName) {
       await wait(`(${bell})?.getAttribute('aria-label') === 'Notifications, 1 unread'`);
       await tap(bell);
-      await wait(`(${taskNotices})?.querySelector('strong')?.textContent === ${json(notice.taskTitle)} &&
-        (${taskNotices}).innerText.includes(${json(`Deleted by ${actorLabel}`)})`);
+      await wait(`(${taskNotices})?.querySelector('strong')?.textContent === ${json(notice.message)}`);
       assert.ok(await evaluate(`(() => {
         const notices = ${taskNotices};
         const luminance = (color) => color.match(/[0-9]+/g).slice(0, 3).map((channel) => {
@@ -2356,7 +2354,7 @@ scenarios: try {
         return (Math.max(title, background) + 0.05) / (Math.min(title, background) + 0.05) >= 4.5;
       })()`), 'Notification titles are readable against the popover background');
       if (screenshotName) await screenshot(screenshotName);
-      const markRead = select(`button[aria-label="Mark deletion notification for ${notice.taskTitle} as read"]`);
+      const markRead = select(`button[aria-label="Mark as read: ${notice.message}"]`);
       await tap(markRead);
       await wait(`!(${taskNotices}) && (${bell})?.getAttribute('aria-label') === 'Assistance notifications'`);
       assert.ok(requests.some(({ path, method, scope, finished }) =>
@@ -2434,7 +2432,7 @@ scenarios: try {
     const undeletableRows = `!!(${listRow(assignedOnlyTask)}) && !(${deleteButton(assignedOnlyTask)}) &&
       !!(${listRow(forwardedByNonOwner)}) && !(${deleteButton(forwardedByNonOwner)})`;
     await wait(`${buttonPlacement(deletableSupervisorTask, false)} && ${buttonPlacement(deletableForwardedTask, false)} && ${undeletableRows}`);
-    await checkDeletionNotice(priorAdminDeletionNotice, 'Admin');
+    await checkDeletionNotice(priorAdminDeletionNotice);
     await setDeleteViewport(true);
     await wait(`${buttonPlacement(deletableForwardedTask, true)} && ${undeletableRows}`);
     await openDelete(deletableForwardedTask);
@@ -2444,7 +2442,7 @@ scenarios: try {
     assert.equal(deleteRequests().length, 3);
     assert.ok(await evaluate(`!!(${listRow(deletableSupervisorTask)}) && ${undeletableRows}`));
     await switchRole('employee', '/tasks');
-    await checkDeletionNotice(supervisorDeletionNotice, 'Supervisor', 'employee-task-deletion-notification-mobile');
+    await checkDeletionNotice(supervisorDeletionNotice, 'employee-task-deletion-notification-mobile');
     assert.deepEqual(errors, []);
     console.log('PASS: scoped task deletion, desktop and mobile icons, cancel, failure retry, list refresh and recipient notifications.');
     break scenarios;

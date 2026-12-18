@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import { CoreService, id, type Actor } from '../core/core.service';
+import { formatNotificationMessage } from '../core/notification-message';
 
 type AssignmentNoticeKind = 'ASSIGNED' | 'FORWARDED';
 
@@ -21,7 +22,13 @@ const visibleNotice = `
     AND t.id = a.task_id AND t.deleted_at IS NULL
   WHERE n.recipient_user_id = $1 AND u.id = n.recipient_user_id AND m.role = $2`;
 
-async function available(manager: EntityManager) {
+// Older installations can serve the inbox while the title snapshot migration rolls out.
+export const assignmentNoticeTitle =
+  "COALESCE(to_jsonb(n)->>'task_title', t.title)";
+
+export async function assignmentInboxAvailable(
+  manager: Pick<EntityManager, 'query'>,
+) {
   const [result] = await manager.query<{ available: boolean }[]>(
     "SELECT to_regclass('public.task_assignment_notifications') IS NOT NULL AS available",
   );
@@ -35,7 +42,7 @@ export async function notifyTaskAssignments(
   kind: AssignmentNoticeKind,
   assignments: { id: string }[],
 ) {
-  if (!assignments.length || !(await available(manager))) return;
+  if (!assignments.length || !(await assignmentInboxAvailable(manager))) return;
   await manager.query(
     `INSERT INTO public.task_assignment_notifications
        (company_id, assignment_id, recipient_user_id, kind, actor_name)
@@ -74,11 +81,12 @@ export class TaskAssignmentNotifications {
     const actor = await this.core.actor(authorization);
     const db = await this.core.db();
     return db.transaction(async (manager) => {
-      if (!(await available(manager))) return { unread: 0, previews: [] };
+      if (!(await assignmentInboxAvailable(manager)))
+        return { unread: 0, previews: [] };
       const rows = await manager.query<
         (AssignmentNotice & { unread: number })[]
       >(
-        `SELECT n.id, n.company_id AS "companyId", t.id AS "taskId", t.title AS "taskTitle",
+        `SELECT n.id, n.company_id AS "companyId", t.id AS "taskId", ${assignmentNoticeTitle} AS "taskTitle",
            t.reference_id AS "referenceId", n.actor_name AS "actorName", n.kind,
            count(*) OVER ()::int AS unread
          ${visibleNotice} AND n.read_at IS NULL
@@ -104,6 +112,7 @@ export class TaskAssignmentNotifications {
             referenceId,
             actorName,
             kind,
+            message: formatNotificationMessage(kind, taskTitle),
           }),
         ),
       };
@@ -122,7 +131,7 @@ export class TaskAssignmentNotifications {
       id(companyId),
       false,
       async (manager, scope) => {
-        if (!(await available(manager)))
+        if (!(await assignmentInboxAvailable(manager)))
           throw new NotFoundException('Notification not found.');
         const [marked] = await manager.query<{ id: string }[]>(
           `WITH changed AS (

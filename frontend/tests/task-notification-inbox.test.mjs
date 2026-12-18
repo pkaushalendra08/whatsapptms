@@ -4,13 +4,13 @@ import { assignmentNoticeHref, readTaskInbox, rescheduleNoticeHref } from '../sr
 
 const notice = { id: 'added', companyId: 'shop', taskId: 'task', assignmentId: 'assignment', taskTitle: 'Check boxes' };
 
-test('renders assignment and forwarding notices with an actor and a company-scoped task link', () => {
-  const assignment = { ...notice, kind: 'ASSIGNED', actorName: 'Admin One', referenceId: 'TSK-ABC123' };
-  const forward = { ...assignment, id: 'forwarded', kind: 'FORWARDED', actorName: 'Supervisor One' };
+test('uses the server message verbatim and keeps the company-scoped task link', () => {
+  const assignment = { ...notice, kind: 'ASSIGNED', message: 'New task assigned: Check boxes', referenceId: 'TSK-ABC123' };
+  const forward = { ...assignment, id: 'forwarded', kind: 'FORWARDED', message: 'Task forwarded: Check boxes' };
   const inbox = readTaskInbox('assignment', { unread: 2, previews: [assignment, forward, forward] }, 'EMPLOYEE');
   assert.equal(inbox.unread, 2);
   assert.deepEqual(inbox.previews.map(({ message }) => message), [
-    'Assigned by Admin One · TSK-ABC123', 'Forwarded by Supervisor One · TSK-ABC123',
+    assignment.message, forward.message,
   ]);
   assert.equal(assignmentNoticeHref(inbox.previews[1]), '/tasks?taskId=task&company=shop');
   assert.equal(readTaskInbox('assignment', { unread: 1, previews: [assignment] }, 'SUPERVISOR').previews.length, 1);
@@ -19,14 +19,14 @@ test('renders assignment and forwarding notices with an actor and a company-scop
 });
 
 test('shows both reporting changes once and keeps the server unread count', () => {
-  const added = { ...notice, kind: 'ADDED' };
-  const removed = { ...notice, id: 'removed', kind: 'REMOVED' };
+  const added = { ...notice, kind: 'ADDED', message: 'Server-provided added message' };
+  const removed = { ...notice, id: 'removed', kind: 'REMOVED', message: 'Server-provided removed message' };
   const inbox = readTaskInbox('reporting', { unread: 7, latestChangeId: removed.id, previews: [removed, added, added] });
   assert.equal(inbox.unread, 7);
   assert.equal(inbox.latestChangeId, removed.id);
   assert.deepEqual(inbox.previews.map(({ id, message }) => [id, message]), [
-    [removed.id, 'You no longer need to collect this report.'],
-    [added.id, 'Please collect this report.'],
+    [removed.id, removed.message],
+    [added.id, added.message],
   ]);
   assert.ok(inbox.previews.every(({ companyId }) => companyId === notice.companyId));
 });
@@ -46,8 +46,8 @@ test('rejects incomplete or unrecognized reporting notices', () => {
 });
 
 test('preserves the existing deletion inbox and its message', () => {
-  const deletion = readTaskInbox('deletion', { unread: 1, previews: [{ ...notice, actorRole: 'SUPERVISOR' }] });
-  assert.equal(deletion.previews[0].message, 'Deleted by Supervisor');
+  const deletion = readTaskInbox('deletion', { unread: 1, previews: [{ ...notice, actorRole: 'SUPERVISOR', message: 'Task deleted: Check boxes' }] });
+  assert.equal(deletion.previews[0].message, 'Task deleted: Check boxes');
   assert.equal(Object.hasOwn(deletion, 'latestChangeId'), false);
 });
 

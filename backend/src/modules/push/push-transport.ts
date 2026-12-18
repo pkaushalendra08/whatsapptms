@@ -102,13 +102,18 @@ export function parseSubscription(
 export function deliver(
   subscription: BrowserSubscription,
   config: NonNullable<ReturnType<typeof pushConfig>>,
+  message: string,
 ) {
-  return sender.sendNotification(subscription, '{}', {
-    TTL: 300,
-    timeout: 10000,
-    urgency: 'normal',
-    topic: 'tms-task-updates',
-    vapidDetails: config,
-    agent,
-  });
+  return sender.sendNotification(
+    subscription,
+    JSON.stringify({ body: message }),
+    {
+      TTL: 300,
+      timeout: 10000,
+      urgency: 'normal',
+      topic: 'tms-task-updates',
+      vapidDetails: config,
+      agent,
+    },
+  );
 }

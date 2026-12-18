@@ -11,8 +11,13 @@ self.addEventListener('fetch', event => {
   )));
 });
 self.addEventListener('push', event => {
+  let body;
+  try {
+    const payload = event.data?.json();
+    if (typeof payload?.body === 'string' && payload.body.trim()) body = payload.body;
+  } catch { /* Legacy or malformed payloads still display a TMS notification. */ }
   event.waitUntil(self.registration.showNotification('TMS', {
-    body: 'Open TMS to check your task updates.', icon: '/tms-192.png', tag: 'tms-task-updates',
+    body: body ?? 'Open TMS to check your task updates.', icon: '/tms-192.png', tag: 'tms-task-updates',
   }));
 });
 self.addEventListener('notificationclick', event => {

@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import { CoreService, id, type Actor } from '../core/core.service';
+import { formatNotificationMessage } from '../core/notification-message';
 import {
   forwardingHistoryFrom,
   temporaryForwardingHistoryFrom,
@@ -84,6 +85,7 @@ export class TaskDeletionNotifications {
             taskTitle,
             actorRole,
             createdAt,
+            message: formatNotificationMessage('DELETED', taskTitle),
           }),
         ),
       };

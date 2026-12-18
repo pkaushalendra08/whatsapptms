@@ -7,6 +7,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
+import { formatNotificationMessage } from '../core/notification-message';
 import { Actor, CoreService, id, WorkScope } from '../core/core.service';
 import { databasePage, PageQuery, readPagination } from '../core/database-page';
 import {
@@ -521,16 +522,43 @@ export class TaskRescheduleService {
     return db.transaction(async (manager) => {
       if (!(await reschedulesAvailable(manager)))
         return { unread: 0, latestChangeId: null, previews: [] };
-      const [inbox] = await manager.query(
+      const [inbox] = await manager.query<
+        {
+          unread: number;
+          latestChangeId: string | null;
+          previews: {
+            id: string;
+            companyId: string;
+            requestId: string;
+            taskId: string;
+            assignmentId: string;
+            taskTitle: string;
+            createdAt: string;
+            kind: 'ADMIN_RETURN' | 'SUPERVISOR_MESSAGE';
+            message: string;
+            action: RescheduleAction;
+          }[];
+        }[]
+      >(
         `WITH visible AS (${this.notices()}), previews AS (
-           SELECT id,"companyId","requestId","taskId","assignmentId","taskTitle",kind,message,"createdAt"
+           SELECT id,"companyId","requestId","taskId","assignmentId","taskTitle",kind,action,message,"createdAt"
            FROM visible WHERE read_at IS NULL ORDER BY "createdAt" DESC,id DESC LIMIT 5
          ) SELECT (SELECT count(*)::int FROM visible WHERE read_at IS NULL) AS unread,
            (SELECT id FROM visible ORDER BY "createdAt" DESC,id DESC LIMIT 1) AS "latestChangeId",
            COALESCE((SELECT jsonb_agg(previews ORDER BY "createdAt" DESC,id DESC) FROM previews),'[]') AS previews`,
         [actor.id, actor.role, actor.auth_version],
       );
-      return inbox;
+      return {
+        ...inbox,
+        previews: inbox.previews.map(({ action, ...notice }) => ({
+          ...notice,
+          message: formatNotificationMessage(
+            notice.kind,
+            notice.message,
+            action,
+          ),
+        })),
+      };
     });
   }
 
@@ -544,7 +572,7 @@ export class TaskRescheduleService {
       viewerDepartments,
     );
     return `SELECT n.id,n.company_id AS "companyId",r.id AS "requestId",r.task_id AS "taskId",
-       r.assignment_id AS "assignmentId",t.title AS "taskTitle",n.notice_kind AS kind,n.message,
+       r.assignment_id AS "assignmentId",t.title AS "taskTitle",n.notice_kind AS kind,n.action,n.message,
        n.created_at AS "createdAt",n.read_at
        FROM public.task_reschedule_decisions n
        JOIN public.task_reschedule_requests r ON r.company_id = n.company_id AND r.id = n.request_id

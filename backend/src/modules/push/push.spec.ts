@@ -106,6 +106,8 @@ describe('Web Push', () => {
       device_id: 'device' + i,
       event_id: 'event',
       kind: 'assignment',
+      message_kind: 'ASSIGNED',
+      detail: 'Check stock',
       attempts: 1,
     }));
     const query = jest.fn(async (sql: string) =>
@@ -129,6 +131,9 @@ describe('Web Push', () => {
       await worker.run(config);
       await worker.run(config);
       expect(send).toHaveBeenCalledTimes(4);
+      expect(send.mock.calls[0][1]).toBe(
+        JSON.stringify({ body: 'New task assigned: Check stock' }),
+      );
       expect(query).toHaveBeenCalledWith(
         expect.stringContaining('WHERE id=$1'),
         ['device2'],

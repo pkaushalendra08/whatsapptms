@@ -399,30 +399,16 @@ export function DashboardTopbar({
                       <ul aria-label={label}>
                         {notices.data.previews.map((notice) => (
                           <li key={notice.id} className="flex items-start gap-2 px-2.5 py-1.5 text-sm">
-                            {'requestId' in notice ? <div className="min-w-0 flex-1 py-1 [overflow-wrap:anywhere]">
-                              <Link href={rescheduleNoticeHref(notice)} onNavigate={() => setNotificationOpen(false)}
-                                aria-label={`Open Freeze Tasks request for ${notice.taskTitle}`}
+                            <div className="min-w-0 flex-1 py-1 [overflow-wrap:anywhere]">
+                              {'requestId' in notice || 'taskId' in notice ? <Link
+                                href={'requestId' in notice ? rescheduleNoticeHref(notice) : assignmentNoticeHref(notice)}
+                                onNavigate={() => setNotificationOpen(false)}
                                 className="font-semibold text-[var(--workspace-primary)] underline underline-offset-2">
-                                {notice.taskTitle}
-                              </Link>
-                              <span className="block text-xs font-semibold text-[var(--muted)]">
-                                {notice.kind === 'ADMIN_RETURN' ? 'Returned by Admin' : 'Message from Supervisor'}
-                              </span>
-                              {sharedCompanyAccess ? <span className="block text-xs text-[var(--muted)]">
-                                {account.memberships?.find(({ companyId }) => companyId === notice.companyId)?.companyName}
-                              </span> : null}
-                              <span className="block whitespace-pre-wrap text-sm text-[var(--text)]">{notice.message}</span>
-                            </div> : <p className="min-w-0 flex-1 py-1 [overflow-wrap:anywhere]">
-                              {'taskId' in notice ? (
-                                <Link href={assignmentNoticeHref(notice)} onNavigate={() => setNotificationOpen(false)}
-                                  className="block font-bold text-[var(--text)]">
-                                  {notice.taskTitle}
-                                </Link>
-                              ) : <strong className="block text-[var(--text)]">{notice.taskTitle}</strong>}
-                              <span className="text-xs text-[var(--muted)]">{notice.message}</span>
-                            </p>}
+                                {notice.message}
+                              </Link> : <strong className="text-[var(--text)]">{notice.message}</strong>}
+                            </div>
                             <button type="button" className="workspace-icon-button min-h-11 min-w-11 shrink-0" title="Mark as read"
-                              aria-label={`Mark ${kind} notification for ${notice.taskTitle} as read`} disabled={Boolean(notices.marking)}
+                              aria-label={`Mark as read: ${notice.message}`} disabled={Boolean(notices.marking)}
                               onClick={async () => {
                                 if (await notices.markRead(notice)) notificationButtonRef.current?.focus({ preventScroll: true });
                               }}>
@@ -443,10 +429,7 @@ export function DashboardTopbar({
                     {unreadNotifications.previews.map((notice) => <li key={notice.id}>
                       <Link href={assistanceHref({ id: notice.conversationId, companyId: notice.companyId })}
                         onClick={() => setNotificationOpen(false)} className="workspace-account-action">
-                        <span className="block min-w-0 py-1">
-                          <span className="block truncate font-semibold">{notice.sender} · {notice.taskTitle}</span>
-                          <span className="block truncate text-xs text-[var(--muted)]">{notice.preview}</span>
-                        </span>
+                        <span className="block min-w-0 py-1 [overflow-wrap:anywhere]">{notice.message}</span>
                       </Link>
                     </li>)}
                   </ul>

@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import { CoreService, id } from '../core/core.service';
+import { formatNotificationMessage } from '../core/notification-message';
 
 /** Write both recipients' notices in the same transaction as the collector change. */
 export async function notifyReportingChange(
@@ -49,7 +50,7 @@ type ReportingNotice = {
 export type ReportingInbox = {
   unread: number;
   latestChangeId: string | null;
-  previews: ReportingNotice[];
+  previews: (ReportingNotice & { message: string })[];
 };
 
 async function inboxAvailable(manager: EntityManager) {
@@ -71,7 +72,9 @@ export class TaskReportingNotifications {
     return db.transaction(async (manager) => {
       if (!(await inboxAvailable(manager))) return empty;
       const companies = await this.core.membershipIds(manager, actor);
-      const [inbox]: ReportingInbox[] = await manager.query(
+      const [inbox]: (Omit<ReportingInbox, 'previews'> & {
+        previews: ReportingNotice[];
+      })[] = await manager.query(
         `WITH visible AS (
            SELECT n.id, n.company_id AS "companyId", n.task_id AS "taskId", n.assignment_id AS "assignmentId",
              n.kind, n.task_title AS "taskTitle", n.created_at AS "createdAt", n.read_at
@@ -90,7 +93,13 @@ export class TaskReportingNotifications {
            COALESCE((SELECT jsonb_agg(previews ORDER BY "createdAt" DESC, id DESC) FROM previews), '[]'::jsonb) AS previews`,
         [actor.id, companies],
       );
-      return inbox;
+      return {
+        ...inbox,
+        previews: inbox.previews.map((notice) => ({
+          ...notice,
+          message: formatNotificationMessage(notice.kind, notice.taskTitle),
+        })),
+      };
     });
   }
 

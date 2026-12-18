@@ -252,7 +252,7 @@ module.exports = async function verifyReschedules({
     (n) => n.requestId === returned.id,
   );
   assert.equal(notices.length, 1);
-  assert.equal(notices[0].message, adminMessage);
+  assert.equal(notices[0].message, 'Request returned by Admin: ' + adminMessage);
   await req(
     'patch',
     '/task-reschedule-notifications/' + notices[0].id + '/read',
@@ -276,7 +276,7 @@ module.exports = async function verifyReschedules({
   );
   assert.deepEqual(
     messages.map((n) => [n.kind, n.message]),
-    [['SUPERVISOR_MESSAGE', reply]],
+    [['SUPERVISOR_MESSAGE', 'New response: ' + reply]],
   );
   assert.equal((await day(alice)).eligibleTaskCount, 1);
   const receipt = (

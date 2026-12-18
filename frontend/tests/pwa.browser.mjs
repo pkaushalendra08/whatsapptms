@@ -163,7 +163,9 @@ try {
   }
   assert.ok(registrationId);
   await until("navigator.serviceWorker.ready.then(r => r.active?.state === 'activated' && navigator.serviceWorker.controller?.state === 'activated')");
-  await command('ServiceWorker.deliverPushMessage', {origin, registrationId, data:'{}'});
+  const notificationBody = 'New task assigned: Count the incoming deliveries';
+  await command('ServiceWorker.deliverPushMessage', { origin, registrationId,
+    data: JSON.stringify({ body: notificationBody, title: 'Ignored title' }) });
   // getNotifications() lists alerts still present. Edge can remove one after displaying it.
   const workerEvents = name => backgroundEvents.filter(event => event.origin === origin + '/' &&
     event.serviceWorkerRegistrationId === registrationId && event.eventName === name);
@@ -175,7 +177,7 @@ try {
   assert.equal(displayed[0].instanceId, 'tms-task-updates');
   const copy = Object.fromEntries(displayed[0].eventMetadata.map(({key, value}) => [key, value]));
   assert.equal(copy.Title, 'TMS');
-  assert.equal(copy.Body, 'Open TMS to check your task updates.');
+  assert.equal(copy.Body, notificationBody);
   // Preserve the synthetic subscription across visits like the native push service.
   const setPermission = setting => command('Browser.setPermission', {origin, permission:{name:'notifications'}, setting});
   await setPermission('prompt');
@@ -213,6 +215,7 @@ try {
   const waitForAction = action => until(() => actions.some(([name]) => name === action));
   const bell = "document.querySelector('button[aria-label*=notifications i]')";
   async function clickBell() {
+    await until(`!!${bell}`);
     const {x,y} = await evaluate(`(() => { const r = ${bell}.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()`);
     for (const type of ['mousePressed','mouseReleased'])
       await command('Input.dispatchMouseEvent', {type,x,y,button:'left',clickCount:1});

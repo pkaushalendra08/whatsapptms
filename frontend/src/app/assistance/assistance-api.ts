@@ -35,9 +35,7 @@ export type AssistanceNotifications = {
     id: string;
     companyId: string;
     conversationId: string;
-    sender: string;
-    taskTitle: string;
-    preview: string;
+    message: string;
   }[];
 };
 export type ConversationLink = { id: string; companyId: string };

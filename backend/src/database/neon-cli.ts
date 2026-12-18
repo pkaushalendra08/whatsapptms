@@ -40,6 +40,7 @@ import { CreateTemporaryReportingResponsibilities1795055400054 } from './migrati
 import { CreateTaskRescheduleRequests1795055400055 } from './migration/1795055400055-CreateTaskRescheduleRequests';
 import { CreateWebPush1795055400056 } from './migration/1795055400056-CreateWebPush';
 import { CreateTaskAssignmentNotifications1795055400057 } from './migration/1795055400057-CreateTaskAssignmentNotifications';
+import { SnapshotAssignmentNoticeTitles1795055400058 } from './migration/1795055400058-SnapshotAssignmentNoticeTitles';
 import { reviewNeon } from './neon-review';
 
 export const activeMigrations = [
@@ -65,6 +66,7 @@ export const activeMigrations = [
   CreateTaskRescheduleRequests1795055400055,
   CreateWebPush1795055400056,
   CreateTaskAssignmentNotifications1795055400057,
+  SnapshotAssignmentNoticeTitles1795055400058,
 ];
 
 export async function main(action: string) {

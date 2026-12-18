@@ -87,7 +87,7 @@ test('lists only unread notices for the current recipient and acknowledges reads
     .mockResolvedValueOnce([]);
   await expect(notices.list('session')).resolves.toEqual({
     unread: 1,
-    previews: [preview],
+    previews: [{ ...preview, message: 'Task forwarded: Check stock' }],
   });
   expect(query.mock.calls[1][0]).toContain(
     'n.recipient_user_id = $1 AND u.id = n.recipient_user_id AND m.role = $2 AND n.read_at IS NULL',

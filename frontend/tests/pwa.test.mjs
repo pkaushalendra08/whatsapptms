@@ -39,12 +39,24 @@ test('offline navigation returns a generic no-store page and preserves online au
   }
 });
 
-test('push always uses generic copy, a stable notification tag and a same-origin entry point', () => {
+test('push shows exactly the supplied body, a fixed TMS title, icon, tag and local click target', () => {
   const { handlers,calls } = worker(assert.fail);
-  const event = { waitUntil() {}, data: { url:'https://other.invalid', task:'private title' } };
+  const body = 'New task assigned: Check stock';
+  const event = { waitUntil() {}, data: { json: () => ({ body, title: 'Other', url: 'https://other.invalid' }) } };
   handlers.push(event);
   handlers.notificationclick({ ...event, notification:{ close() {} } });
   assert.equal(calls[0][1].tag,'tms-task-updates');
-  assert.doesNotMatch(JSON.stringify(calls), /private title|other.invalid/);
+  assert.equal(calls[0][0], 'TMS');
+  assert.equal(calls[0][1].body, body);
+  assert.equal(calls[0][1].icon, '/tms-192.png');
   assert.equal(calls[1],'/tasks');
+});
+
+test('old, missing or malformed push payloads can still be displayed', () => {
+  const { handlers, calls } = worker(assert.fail);
+  for (const data of [undefined, { json: () => ({}) }, { json: () => ({ body: 42 }) },
+    { json() { throw new SyntaxError(); } }]) {
+    handlers.push({ data, waitUntil() {} });
+  }
+  assert.ok(calls.every(([title, options]) => title === 'TMS' && options.body === 'Open TMS to check your task updates.'));
 });

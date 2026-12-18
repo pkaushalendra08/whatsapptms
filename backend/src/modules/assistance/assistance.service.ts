@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
+import { formatNotificationMessage } from '../core/notification-message';
 import {
   CoreService,
   id,
@@ -531,7 +532,7 @@ export class AssistanceService {
       async (manager, company) => {
         const previews: Preview[] = await manager.query(
           `SELECT n.id, n.company_id AS "companyId", n.conversation_id AS "conversationId",
-           sender.display_name AS sender, t.title AS "taskTitle", left(m.content, 120) AS preview,
+           sender.display_name AS sender, t.title AS "taskTitle", m.content AS preview,
            n.created_at AS "createdAt", count(*) OVER ()::int AS count
          FROM public.assistance_notifications n
          JOIN public.assistance_messages m ON m.company_id = n.company_id AND m.id = n.message_id
@@ -554,14 +555,18 @@ export class AssistanceService {
     );
     const previews = rows
       .slice(0, 5)
-      .map(({ id, companyId, conversationId, sender, taskTitle, preview }) => ({
-        id,
-        companyId,
-        conversationId,
-        sender,
-        taskTitle,
-        preview,
-      }));
+      .map(({ id, companyId, conversationId, sender, taskTitle, preview }) => {
+        const message = formatNotificationMessage('ASSISTANCE', preview);
+        return {
+          id,
+          companyId,
+          conversationId,
+          sender,
+          taskTitle,
+          preview: message,
+          message,
+        };
+      });
     return { unread, previews };
   }
 

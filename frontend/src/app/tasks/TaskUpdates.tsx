@@ -1,13 +1,13 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import Image from 'next/image';
 import { PhotoIcon } from '@heroicons/react/24/outline';
 import { PaginationBar } from '../../components/PaginationBar';
 import type { ForwardedAssignment, PaginatedResponse, Task } from '../dashboard/types';
 import { api, apiBlob } from '../lib/api';
 import { formatDateTimeInIndia } from '../lib/date';
 import { TaskAssigneeNames, TemporaryEmployeeBadge } from './TaskAssigneeNames';
+import { openTaskReviewPhoto } from './TaskReviewPhoto';
 import { taskStatusLabels } from './task-presentation';
 import styles from './tasks.module.css';
 
@@ -21,6 +21,7 @@ type ProgressUpdate = {
   recordedAt: string;
   employeeName: string;
   hasPhoto: boolean;
+  photoWebViewLink?: string | null;
   departmentName: string | null;
   assignmentType?: 'TEMPORARY';
   actorName?: string | null;
@@ -210,7 +211,7 @@ export function TaskUpdates({ path, revision, chat }: { path: string; revision: 
             </p> : null}
             {update.incompleteReason ? <p className="mt-2 whitespace-pre-wrap text-sm"><strong>Reason</strong> {update.incompleteReason}</p> : null}
             {update.note ? <p className="mt-2 whitespace-pre-wrap text-sm">{update.note}</p> : null}
-            {update.hasPhoto ? <UpdatePhoto path={path + '/updates/' + encodeURIComponent(update.id) + '/photo'} action={update.action} /> : null}
+            {update.hasPhoto ? <UpdatePhoto path={path} update={update} /> : null}
           </>
         );
       }} />
@@ -246,38 +247,19 @@ export function TaskAssignmentHistory({ path }: { path: string }) {
   );
 }
 
-function UpdatePhoto({ path, action }: { path: string; action: ProgressAction }) {
-  const [open, setOpen] = useState(false);
-  const [result, setResult] = useState<{ url: string } | { error: true }>();
-
-  useEffect(() => {
-    if (!open) return;
-    const controller = new AbortController();
-    let url = '';
-    void apiBlob(path, { signal: controller.signal }).then(
-      (blob) => {
-        if (controller.signal.aborted) return;
-        url = URL.createObjectURL(blob);
-        setResult({ url });
-      },
-      () => { if (!controller.signal.aborted) setResult({ error: true }); },
-    );
-    return () => { controller.abort(); if (url) URL.revokeObjectURL(url); };
-  }, [open, path]);
-
-  if (result && 'url' in result) {
-    const alt = {
-      PROGRESS: 'Photo from working task update',
-      COMPLETED: 'Task completion photo',
-      INCOMPLETE: 'Photo from incomplete task outcome',
-    }[action];
-    return <div className="mt-2 max-w-80"><Image src={result.url} alt={alt} unoptimized width={320} height={240} className="h-auto w-auto max-w-full rounded-lg" /></div>;
+function UpdatePhoto({ path, update }: { path: string; update: ProgressUpdate }) {
+  const label = `Open progress photo for ${update.employeeName} in new tab`;
+  const props = { 'aria-label': label, title: label, className: 'overview-text-action workspace-compact-action' };
+  const icon = <PhotoIcon aria-hidden="true" className="size-5" />;
+  if (update.photoWebViewLink) {
+    return <a {...props} href={update.photoWebViewLink} target="_blank" rel="noopener noreferrer">{icon}</a>;
   }
   return (
-    <button type="button" className="overview-outline-action mt-2" disabled={open && !result}
-      onClick={() => { setResult(undefined); if (open) setOpen(false); else setOpen(true); }}>
-      <PhotoIcon aria-hidden="true" className="size-5" />
-      {result ? 'Photo unavailable · close' : open ? 'Loading photo…' : 'View photo'}
+    <button type="button" {...props} onClick={() => void openTaskReviewPhoto({
+      itemId: update.id,
+      readPhoto: (id, signal) => apiBlob(path + '/updates/' + encodeURIComponent(id) + '/photo', { signal }),
+    })}>
+      {icon}
     </button>
   );
 }

@@ -302,6 +302,7 @@ export async function taskHistoryPage(
     : `p.id, p.kind AS action, p.note, p.incomplete_reason AS "incompleteReason", p.quantity_done::float8 AS "quantityDone",
        p.occurred_at AS "occurredAt", p.recorded_at AS "recordedAt", a.employee_id AS "employeeId",
        COALESCE(p.employee_name, e.name${includeTemporary ? ', te.name' : ''}) AS "employeeName", (p.photo_mime IS NOT NULL) AS "hasPhoto",
+       p.photo_drive_web_view_link AS "photoWebViewLink",
        ${
          includeTemporary
            ? `CASE WHEN te.id IS NOT NULL THEN 'TEMPORARY' END AS "assignmentType",

@@ -1164,11 +1164,13 @@ async function mock(url, method, body, scope) {
     }
     const history = progressHistory.get(id) || [];
     const isRetainedProgress = hierarchyOnly && role === 'supervisor' && id === hierarchyRetainedTask.id;
+    const updateId = `progress-${history.length + 1}`;
     const event = {
-      id: `progress-${history.length + 1}`,
+      id: updateId,
       action,
       note,
       hasPhoto: Boolean(photo),
+      photoWebViewLink: photo ? `https://drive.google.com/open?id=fixture-${id}-${updateId}` : null,
       employeeName: users[role].name,
       departmentName: selected.departmentName,
       recordedAt: new Date(Date.parse(isRetainedProgress ? `${hierarchyToday}T04:10:00.000Z` : recordedAt) + history.length * 60_000).toISOString(),
@@ -1184,7 +1186,7 @@ async function mock(url, method, body, scope) {
         status: action,
         recordedAt: event.recordedAt,
         hasPhoto: event.hasPhoto,
-        photoWebViewLink: event.hasPhoto ? `https://drive.google.com/open?id=fixture-${id}-${event.id}` : null,
+        photoWebViewLink: event.photoWebViewLink,
       });
     }
     return [201, taskResponse(selected)];
@@ -2449,6 +2451,18 @@ scenarios: try {
   }
 
   const progressHistoryList = select('ol[aria-label="Progress updates"]');
+  async function verifyLegacyHistoryPhoto() {
+    const photo = `(${progressHistoryList})?.querySelector('button[aria-label*="photo"]')`;
+    await wait(`!!(${photo})?.querySelector('svg')`);
+    await tap(photo, true);
+    let photoTab;
+    await until(async () => {
+      const { targetInfos } = await send('Target.getTargets');
+      photoTab = targetInfos.find(({ url }) => url.startsWith(`blob:${origin}/`))?.targetId;
+      return Boolean(photoTab);
+    }, 'The legacy progress photo opens in a new tab');
+    await send('Target.closeTarget', { targetId: photoTab });
+  }
   if (temporaryReviewOnly) {
     assert.ok(adminHierarchyOnly || hierarchyOnly, 'Choose the Supervisor or Admin hierarchy fixture');
     const original = adminHierarchyOnly ? adminForwardedReview : hierarchyPriya;
@@ -3170,6 +3184,10 @@ scenarios: try {
     await send('Emulation.setTouchEmulationEnabled', { enabled: true });
     await navigate('/tasks');
     await runPhotoScenarios();
+    await viewport(1366);
+    await switchRole('supervisor', '/tasks/' + progressTask.id + '/edit');
+    await verifyLegacyHistoryPhoto();
+    await screenshot('supervisor-progress-photo-history-desktop');
     assert.deepEqual(errors, []);
     console.log('PASS: gallery, desktop camera, native picker simulation, photo validation, multipart retry and saved photo history.');
     break scenarios;
@@ -3482,8 +3500,7 @@ scenarios: try {
       !!(${progressHistoryList})?.querySelector('time[datetime="${recordedAt}"]') &&
       (${assignmentHistory})?.innerText.includes('Initial assignment')`,
   );
-  await click(buttonText(progressHistoryList, 'View photo'));
-  await wait(`(${progressHistoryList})?.querySelector('img[alt="Photo from incomplete task outcome"]')?.naturalWidth > 0`);
+  await verifyLegacyHistoryPhoto();
   assert.deepEqual(progressWrites(progressTask), []);
   await screenshot('supervisor-progress-desktop');
 
@@ -3722,6 +3739,7 @@ scenarios: try {
     assert.deepEqual(replacementSubmission.body.photo, photoPayload(photoName, replacementPng));
     assert.notEqual(replacementSubmission.body.requestKey, firstPhotoAttempt.body.requestKey);
     await assertLatestEmployeeUpdate(employeePhotoTask, true);
+    const workingPhotoUpdate = employeeLatestUpdates.get(employeePhotoTask.id);
     const latestUpdate = rowControl(employeePhotoTask, '[aria-label="Latest update"]');
     const updateText = `(${latestUpdate}).querySelector('p')`;
     const updateToggle = `(${latestUpdate}).querySelector('button[aria-expanded]')`;
@@ -3880,14 +3898,16 @@ scenarios: try {
     await wait(`(${progressHistoryList})?.innerText.includes(${json(workingPhotoNote)}) &&
       (${progressHistoryList})?.innerText.includes('Packing complete.') &&
       (${progressHistoryList})?.innerText.includes('Packing completion rechecked.')`);
-    const workingPhotoHistory = `Array.from((${progressHistoryList}).querySelectorAll('li')).find((entry) => entry.innerText.includes(${json(workingPhotoNote)}))`;
-    await click(buttonText(workingPhotoHistory, 'View photo'));
-    await wait(`(${workingPhotoHistory})?.querySelector('img')?.naturalWidth > 0`);
-    const completedPhotoHistory = `Array.from((${progressHistoryList}).children).find((entry) => entry.innerText.includes('Packing complete.'))`;
-    await click(buttonText(completedPhotoHistory, 'View photo'));
-    await wait(`(${completedPhotoHistory})?.querySelector('img')?.naturalWidth > 0`);
-    assert.ok(requests.some(({ path, method, finished }) => method === 'GET' && finished &&
-      path === `/api/tasks/${employeePhotoTask.id}/updates/${completedPhotoUpdate.updateId}/photo`));
+    for (const update of [workingPhotoUpdate, completedPhotoUpdate]) {
+      const entry = `Array.from((${progressHistoryList}).children).find((row) => row.innerText.includes(${json(update.note)}))`;
+      const link = `(${entry})?.querySelector('a[aria-label*="photo"]')`;
+      assert.ok(await evaluate(`(${link})?.href === ${json(update.photoWebViewLink)} && (${link}).target === '_blank' &&
+        (${link}).relList.contains('noopener') && !!(${link}).querySelector('svg') && !(${link}).textContent.trim()`));
+    }
+    const textOnly = `Array.from((${progressHistoryList}).children).find((row) => row.innerText.includes('Packing completion rechecked.'))`;
+    assert.ok(await evaluate(`!!(${textOnly}) && !(${textOnly}).querySelector('[aria-label*="photo"]')`));
+    await evaluate(`(${progressHistoryList}).querySelector('a[aria-label*="photo"]').scrollIntoView({ block: 'center' })`);
+    await screenshot('employee-progress-photo-history-mobile');
   }
 
   await navigate('/tasks/' + handoff.id + '/edit');

@@ -61,7 +61,7 @@ describe('task history', () => {
     expect(sql).toContain('ELSE $3::uuid IS NULL OR a.employee_id = $3 END');
     expect(sql).toContain('p.kind AS action');
     expect(sql).toContain('(p.photo_mime IS NOT NULL) AS "hasPhoto"');
-    expect(sql).not.toContain('photo_drive_web_view_link');
+    expect(sql).toContain('p.photo_drive_web_view_link AS "photoWebViewLink"');
     expect(sql).toContain('ORDER BY p.recorded_at DESC, p.id DESC LIMIT $5');
     expect(sql).not.toContain('public.whatsapp_messages');
   });

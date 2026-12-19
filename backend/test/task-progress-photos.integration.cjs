@@ -187,7 +187,7 @@ async function verifyTaskProgressPhotos({
   assert.equal(workingUpdate.action, 'PROGRESS');
   assert.equal(workingUpdate.hasPhoto, true);
   assert.equal(workingUpdate.photoDriveFileId, undefined);
-  assert.equal(workingUpdate.webViewLink, undefined);
+  assert.equal(workingUpdate.photoWebViewLink, `https://drive.google.com/file/d/${drive.uploads[0]}/view?usp=sharing`);
   assert.equal(drive.uploads.length, workingUploads);
   assert.equal(new Set(drive.uploads).size, 1);
 
@@ -300,7 +300,9 @@ async function verifyTaskProgressPhotos({
     .expect(200)
     .expect('Content-Type', mime);
   assert.deepEqual(legacyImage.body, png);
-  assert.equal((await updates(legacyTask))[0].hasPhoto, true);
+  const [legacyUpdate] = await updates(legacyTask);
+  assert.equal(legacyUpdate.hasPhoto, true);
+  assert.equal(legacyUpdate.photoWebViewLink, null);
   await sendPhoto(legacyTask, {
     action: 'INCOMPLETE',
     incompleteReason: legacyReason,

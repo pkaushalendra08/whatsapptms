@@ -2580,6 +2580,7 @@ scenarios: try {
     await navigate('/tasks');
 
     const reportControls = select('[role="group"][aria-label="Supervisor daily report"]');
+    const reportSubmitted = `(${reportControls})?.querySelector('[role="status"]')?.textContent === 'Submitted'`;
     const reviewCard = (item, row = hierarchyReviewTask) =>
       rowControl(row, `ul[aria-label="Submitted employee updates"] > [data-review-evidence="${item.id}"]`);
     const employeeEvidence = (item, row) => `(${reviewCard(item, row)})?.querySelector('[data-message="employee"]')`;
@@ -2999,7 +3000,7 @@ scenarios: try {
     await click(submitting);
     assert.equal(writing('/report').length, 1, 'A pending report prevents duplicate requests');
     hierarchyReportRequest.release();
-    await wait(`${bodyText('Daily report submitted')} && !!(${renderedStage(hierarchyMeera, 'ADMIN_REVIEW')}) &&
+    await wait(`${reportSubmitted} && !!(${renderedStage(hierarchyMeera, 'ADMIN_REVIEW')}) &&
       !!(${renderedStage(hierarchyZoya, 'ADMIN_REVIEW', hierarchyForwardedTask)}) &&
       !(${updateForwarded}) && ${progressText('Working', workingNote)} &&
       !(${retainedUpdate}) && !(${rejectMeera}) && !(${rejectForwarded}) && !(${approveAction}) && ${mobileWidthFits}`);
@@ -3056,8 +3057,7 @@ scenarios: try {
     await wait(`(${submitReport})?.disabled === false && ${mobileWidthFits}`);
     await screenshot('supervisor-follow-up-report-mobile');
     await tap(submitReport);
-    await wait(`${bodyText('Daily report submitted')} && !(${submitReport}) &&
-      (${reportControls})?.querySelector('time')?.getAttribute('datetime') === ${json(`${hierarchyToday}T07:00:00.000Z`)}`);
+    await wait(`${reportSubmitted} && !(${submitReport})`);
     assert.equal(writing('/report').length, 2);
     assert.notEqual(writing('/report')[0].body.requestKey, writing('/report')[1].body.requestKey);
     assert.deepEqual(progressWrites(hierarchyLateSupervisorTask).map(({ body }) => ({ action: body.action, note: body.note })),

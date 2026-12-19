@@ -390,9 +390,7 @@ export function SupervisorDailyReport({ reviews }: { reviews: SupervisorReviewCo
   return (
     <div id={reportControlId} className={styles.reportControls} role="group" aria-label="Supervisor daily report" tabIndex={-1}>
       {submittedAt && !reportFollowUpPending ? (
-        <p className={styles.reportStatus} role="status">
-          Daily report submitted <time dateTime={submittedAt}>{formatDateTimeInIndia(submittedAt)}</time>
-        </p>
+        <p className={styles.reportStatus} role="status">Submitted</p>
       ) : (
         <button type="button" className={'workspace-primary ' + styles.action} aria-busy={submittingReport}
           disabled={!canSubmitReport} onClick={() => void reviews.submitReport()}>

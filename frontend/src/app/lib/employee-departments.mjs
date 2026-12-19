@@ -1,12 +1,14 @@
 /** @param {Pick<import('../dashboard/types').Employee, 'department' | 'organizationAssignments'>} employee */
-export function employeeDepartmentOptions(employee) {
+export function employeeDepartmentOptions(employee, { showCompanyLevel = true } = {}) {
   if (employee.organizationAssignments?.length) {
     /** @type {Map<string, { id: string, label: string }>} */
     const departments = new Map();
     for (const placement of employee.organizationAssignments) {
       departments.set(placement.departmentId, {
         id: placement.departmentId,
-        label: departmentPlacementLabel(placement),
+        label: !showCompanyLevel && placement.subcategoryName == null
+          ? placement.departmentName
+          : departmentPlacementLabel(placement),
       });
     }
     return [...departments.values()];

@@ -1,8 +1,13 @@
 import { organizationDepartments, type Organization } from '../companies/organization-api';
 import type { Task } from '../dashboard/types';
 
-export function taskDepartmentLabel({ name, shopId }: { name: string; shopId: string | null }, organization?: Organization) {
+export function taskDepartmentLabel(
+  { name, shopId }: { name: string; shopId: string | null },
+  organization?: Organization,
+  filter = false,
+) {
   const shop = organization?.subcategories.find(({ id }) => id === shopId);
+  if (filter) return shop?.code ? `${shop.code} : ${name}` : name;
   return shop ? `${shop.code || shop.name} · ${name}` : name;
 }
 
@@ -35,8 +40,8 @@ export function TaskDepartmentField({
       {missing ? <option value={departmentId} disabled>{existing?.departmentName ?? 'Current department'} (Unavailable)</option> : null}
       {departments.map((department) => (
         <option key={department.id} value={department.id}>
-          {compact ? taskDepartmentLabel(department, organization) : (
-            (organization?.allowsSubcategories ? (department.shopName ?? 'Company-level') + ' · ' : '') + department.name
+          {filter || compact ? taskDepartmentLabel(department, organization, filter) : (
+            (organization?.allowsSubcategories ? (department.shopName || 'Company-level') + ' · ' : '') + department.name
           )}{department.active ? '' : ' (Inactive)'}
         </option>
       ))}

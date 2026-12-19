@@ -329,6 +329,12 @@ function TeamDirectory() {
     setPage(1);
   }
 
+  const temporaryEmployeesLink = (
+    <Link href="/employees/temporary" className="overview-outline-action ml-auto min-h-11">
+      Temporary employees
+    </Link>
+  );
+
   return (
     <main className="workspace-shell min-h-dvh lg:flex">
       <DashboardSidebar
@@ -348,11 +354,6 @@ function TeamDirectory() {
           navigationOpen={sidebarOpen}
         />
         <section className="workspace-content space-y-5">
-          <div className="flex justify-end">
-            <Link href="/employees/temporary" className="overview-outline-action min-h-11">
-              Temporary employees
-            </Link>
-          </div>
           {error ? (
             <div className="workspace-panel flex flex-wrap items-center justify-between gap-2 px-4 py-3">
               <p role="alert" className="text-sm text-[var(--danger)]">
@@ -369,7 +370,10 @@ function TeamDirectory() {
           ) : null}
 
           {!canLoadCompanyData ? (
-            <CompanyDataUnavailable />
+            <>
+              <div className="flex">{temporaryEmployeesLink}</div>
+              <CompanyDataUnavailable />
+            </>
           ) : (
             <section aria-label="Team directory" className={styles.directory}>
               <div className="workspace-panel space-y-2.5 p-3 sm:p-5">
@@ -423,33 +427,32 @@ function TeamDirectory() {
                   </div>
                 </div>
 
-                {isAdmin ? (
-                  <div
-                    role="group"
-                    aria-label="Filter by role"
-                    className={styles.roleFilters}
-                  >
-                    <button
-                      type="button"
-                      aria-pressed={roleFilter === null}
-                      className={`${roleFilterClass} ${roleFilter === null ? 'border-slate-300 bg-slate-100 text-slate-900' : unselectedRoleFilterClass}`}
-                      onClick={() => toggleRole(null)}
-                    >
-                      All
-                    </button>
-                    {teamRoles.map(({ value, label, badge }) => (
+                <div className="flex flex-wrap items-center gap-2">
+                  {isAdmin ? (
+                    <div role="group" aria-label="Filter by role" className={styles.roleFilters}>
                       <button
-                        key={value}
                         type="button"
-                        aria-pressed={roleFilter === value}
-                        className={`${roleFilterClass} ${roleFilter === value ? badge : unselectedRoleFilterClass}`}
-                        onClick={() => toggleRole(value)}
+                        aria-pressed={roleFilter === null}
+                        className={`${roleFilterClass} ${roleFilter === null ? 'border-slate-300 bg-slate-100 text-slate-900' : unselectedRoleFilterClass}`}
+                        onClick={() => toggleRole(null)}
                       >
-                        {label}
+                        All
                       </button>
-                    ))}
-                  </div>
-                ) : null}
+                      {teamRoles.map(({ value, label, badge }) => (
+                        <button
+                          key={value}
+                          type="button"
+                          aria-pressed={roleFilter === value}
+                          className={`${roleFilterClass} ${roleFilter === value ? badge : unselectedRoleFilterClass}`}
+                          onClick={() => toggleRole(value)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                  {temporaryEmployeesLink}
+                </div>
               </div>
               {busy ? (
                 <WorkspaceLoading message="Loading team..." />

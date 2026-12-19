@@ -64,14 +64,20 @@ async function readCompanyData<T>(
   return companies.map((company) => ({ company, data: results.get(company.id) ?? null }));
 }
 
+function companyDepartmentOptions(organization: Organization, companyName: string) {
+  return organization.uncategorizedDepartments.map((department) => ({
+    ...department, name: `${department.name} · ${companyName}`,
+  }));
+}
+
 function combineOrganizations(companies: CompanyData<Organization>[]): Organization {
-  const subcategories = companies.flatMap(({ company, data }) =>
-    data?.allowsSubcategories ? data.subcategories.map((shop) => ({ ...shop, name: shop.name + ' · ' + company.name })) : []);
+  const subcategories = companies.flatMap(({ data }) =>
+    data?.allowsSubcategories ? data.subcategories.map((shop) => ({ ...shop, name: shop.name + ' · ' })) : []);
   return {
     allowsSubcategories: subcategories.length > 0,
     subcategories,
     uncategorizedDepartments: companies.flatMap(({ company, data }) =>
-      (data?.uncategorizedDepartments ?? []).map((department) => ({ ...department, name: department.name + ' · ' + company.name }))),
+      data ? companyDepartmentOptions(data, company.name) : []),
   };
 }
 
@@ -322,8 +328,9 @@ function TasksList() {
   const activeCompanies = useMemo(() => companies.filter(({ status }) => status === 'active'), [companies]);
   const workspaceCompanyId = selectedCompany?.id ?? viewer?.companyId;
   const filterCompanyId = searchParams.get('company');
-  const companyId = admin ? activeCompanies.find(({ id }) => id === filterCompanyId)?.id : workspaceCompanyId;
-  const linkCompany = linkedRequestId && filterCompanyId ? activeCompanies.find(({ id }) => id === filterCompanyId) : undefined;
+  const filterCompany = activeCompanies.find(({ id }) => id === filterCompanyId);
+  const companyId = admin ? filterCompany?.id : workspaceCompanyId;
+  const linkCompany = linkedRequestId ? filterCompany : undefined;
   const companyMismatch = Boolean(linkedRequestId && filterCompanyId && filterCompanyId !== companyId);
   const attemptedLink = useRef('');
   useEffect(() => {
@@ -404,9 +411,14 @@ function TasksList() {
   const [filters, setFilters] = useState(initialFilters);
   const [filterNotice, setFilterNotice] = useState('');
   const shopId = shops.some(({ id }) => id === filters.shopId) ? filters.shopId : '';
-  const departmentStructure = shopId
-    ? (companyOrganizations?.find(({ data }) => data?.subcategories.some(({ id }) => id === shopId))?.data ?? structure)
-    : structure;
+  const shopCompany = shopId
+    ? companyOrganizations?.find(({ data }) => data?.subcategories.some(({ id }) => id === shopId))
+    : undefined;
+  const departmentOrganization = shopCompany?.data ?? structure;
+  const departmentCompanyName = shopCompany?.company.name ?? (admin ? filterCompany?.name : selectedCompany?.name ?? viewer?.companyName);
+  const departmentStructure = departmentOrganization && departmentCompanyName
+    ? { ...departmentOrganization, uncategorizedDepartments: companyDepartmentOptions(departmentOrganization, departmentCompanyName) }
+    : departmentOrganization;
   const employeeScope = employee && viewer && companyId ? JSON.stringify([companyId, viewer.id]) : '';
   const [employeeFilter, setEmployeeFilter] = useState<{ scope: string; workType: EmployeeWorkType; reportPersonId: string }>();
   const workType = employeeFilter?.scope === employeeScope ? employeeFilter.workType : 'all';

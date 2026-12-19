@@ -75,7 +75,7 @@ export function makeTeamDirectory(
       phone: employee.phone,
       whatsappVerified: employee.whatsappVerified,
       companyNames: [employee.companyName],
-      departments: employeeDepartmentOptions(employee),
+      departments: employeeDepartmentOptions(employee, { showCompanyLevel: false }),
       shopNames: [
         ...new Set(
           employee.organizationAssignments?.flatMap(({ subcategoryName }) =>

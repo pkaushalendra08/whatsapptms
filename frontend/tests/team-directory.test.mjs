@@ -75,7 +75,7 @@ test('Team merges the selected company’s Admins and staff without duplicating 
   assert.deepEqual(team[2].departments, [
     { id: psaProductionId, label: 'PSA · Production' },
     { id: pdcProductionId, label: 'PDC · Production' },
-    { id: companyProductionId, label: 'Company-level department · Production' },
+    { id: companyProductionId, label: 'Production' },
   ]);
   assert.deepEqual(team[2].shopNames, ['PSA', 'PDC']);
   assert.deepEqual(team[1].departments, [{ id: 'legacy:Dispatch', label: 'Dispatch' }]);

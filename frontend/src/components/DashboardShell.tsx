@@ -340,8 +340,8 @@ export function DashboardTopbar({
 
   return (
     <header className="workspace-topbar sticky top-0 z-20 shrink-0 border-b border-[var(--workspace-chrome-line)]">
-      <div className="workspace-gutter mx-auto flex min-h-[var(--workspace-header-height)] w-full max-w-[96rem] items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2.5">
+      <div className="workspace-gutter mx-auto flex min-h-[var(--workspace-header-height)] w-full max-w-[96rem] items-center justify-between gap-1.5 sm:gap-3">
+        <div className="flex min-w-0 items-center gap-1 sm:gap-2.5">
           <button
             aria-controls={navigationId}
             aria-expanded={navigationOpen}
@@ -358,9 +358,9 @@ export function DashboardTopbar({
         </div>
 
         {sharedCompanyAccess ? (
-          <div className="min-w-0 max-w-40 sm:max-w-56">
-            <CompanyPicker disabled={switchingCompany} />
-            {companyError ? <p role="alert" className="text-xs text-[var(--danger)]">{companyError}</p> : null}
+          <div className="ml-auto w-[min(34vw,7.75rem)] shrink-0 text-[var(--text)] sm:w-[9.5rem]">
+            <CompanyPicker inHeader disabled={switchingCompany} />
+            {companyError ? <p role="alert" className="text-xs text-rose-200">{companyError}</p> : null}
           </div>
         ) : null}
         <div

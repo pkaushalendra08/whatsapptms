@@ -226,12 +226,28 @@ module.exports = async function verifyTaskHierarchy({
   ]) {
     await progress(task, person, 'PROGRESS', task.title).expect(201);
   }
+  await progress(forwarded, forwardedEmployee, 'PROGRESS', 'Employee draft').expect(201);
   await upload(
     forwarded,
     forwardedEmployee,
     'Forwarded employee original',
-    'PROGRESS',
   ).expect(201);
+  const forwardedDraft = (await daily(forwardedEmployee)).latestUpdates.find(({ taskId }) => taskId === forwarded.id);
+  assert.equal(forwardedDraft.status, 'COMPLETED');
+  async function checkQueue(session, submitted) {
+    for (const [filter, expected] of [[{ openOnly: 'true' }, !submitted], [{ status: 'COMPLETED' }, submitted]]) {
+      const { body } = await request('get', '/tasks', session)
+        .query({ ...filter, search: forwarded.title, page: 1, perPage: 1 }).expect(200);
+      assert.equal(body.total, Number(expected));
+      assert.deepEqual(body.items.map(({ id }) => id), expected ? [forwarded.id] : []);
+    }
+    const { body } = await request('get', `/tasks/${forwarded.id}/updates`, session).expect(200);
+    assert.equal(body.items.some(({ id }) => id === forwardedDraft.updateId), submitted);
+    assert.equal(body.items.some(({ note }) => note === 'Employee draft'), submitted);
+    await request('get', `/tasks/${forwarded.id}/updates/${forwardedDraft.updateId}/photo`, session)
+      .expect(submitted ? 200 : 404);
+  }
+  for (const viewer of [supervisor.session, adminSession]) await checkQueue(viewer, false);
   await upload(
     direct,
     directEmployee,
@@ -265,6 +281,7 @@ module.exports = async function verifyTaskHierarchy({
 
   const bobReceipt = (await submit(bob, localDate)).receipt;
   await submit(forwardedEmployee, localDate);
+  for (const viewer of [supervisor.session, adminSession]) await checkQueue(viewer, true);
   const directReceipt = (await submit(directEmployee, localDate)).receipt;
   const directImmediate = await readHierarchy(adminSession);
   const directItem = itemFor(directImmediate, direct, directEmployee);
@@ -1146,12 +1163,29 @@ module.exports = async function verifyTaskHierarchy({
       ({ taskId }) => taskId === retainedProgress.id,
     );
   assert.equal((await retainedEntry()).hasProgressToday, false);
-  await progress(
+  await progress(retainedProgress, supervisor, 'PROGRESS', 'Private working note').expect(201);
+  await upload(
     retainedProgress,
     supervisor,
-    'COMPLETED',
     'Supervisor finished the retained task through progress',
   ).expect(201);
+  const retainedProgressPath = `/tasks/${retainedProgress.id}`;
+  const ownProgress = (await request('get', retainedProgressPath + '/updates', supervisor.session).expect(200)).body.items;
+  assert.equal(ownProgress.length, 2);
+  const retainedPhoto = retainedProgressPath + '/updates/' + ownProgress[0].id + '/photo';
+  async function checkRetainedQueue(session, done) {
+    for (const [status, expected] of [['IN_PROGRESS', !done], ['COMPLETED', done]]) {
+      const { body } = await request('get', '/tasks', session)
+        .query({ search: retainedProgress.title, status, page: 1, perPage: 1 }).expect(200);
+      assert.deepEqual(body.items.map(({ id }) => id), expected ? [retainedProgress.id] : []);
+    }
+  }
+  await checkRetainedQueue(supervisor.session, true);
+  await checkRetainedQueue(adminSession, false);
+  await request('get', retainedPhoto, supervisor.session).expect(200);
+  await request('get', retainedPhoto, adminSession).expect(404);
+  assert.equal((await request('get', retainedProgressPath + '/updates', adminSession).expect(200)).body.total, 0);
+  await progress(retainedProgress, supervisor, 'PROGRESS', 'Already finished').expect(409);
   const completedEntry = await retainedEntry();
   assert.equal(completedEntry.hasProgressToday, true);
   assert.equal(completedEntry.message, null);
@@ -1180,6 +1214,9 @@ module.exports = async function verifyTaskHierarchy({
   assert.equal(submittedReport.body.report.localDate, localDate);
   assert.ok(submittedReport.body.report.id);
   assert.ok(submittedReport.body.report.submittedAt);
+  await checkRetainedQueue(adminSession, true);
+  await request('get', retainedPhoto, adminSession).expect(200);
+  assert.equal((await request('get', retainedProgressPath + '/updates', adminSession).expect(200)).body.total, 2);
   assert.deepEqual(
     (await review('report', supervisor.session, reportRequest).expect(200))
       .body,
@@ -1494,6 +1531,14 @@ module.exports = async function verifyTaskHierarchy({
   assert.equal((await submittedRetained(adminSession)).find(({ taskId }) => taskId === laterEditedTask.id)?.message, lastNote);
   assert.equal((await readHierarchy(supervisor.session)).reportFollowUpPending, undefined);
   console.log('PASS: Same-day Supervisor report follow-ups for new Admin assignments, required progress, and immutable replays.');
+  await progress(lateReportTask, supervisor, 'COMPLETED', 'Done after the earlier report').expect(201);
+  assert.equal((await readHierarchy(supervisor.session)).reportFollowUpPending, true);
+  await review('report', supervisor.session, supplementRequest).expect(200);
+  assert.equal((await request('get', `/tasks/${lateReportTask.id}`, adminSession).expect(200)).body.status, 'IN_PROGRESS');
+  await review('report', supervisor.session, { localDate, requestKey: randomUUID() }).expect(200);
+  assert.equal((await request('get', `/tasks/${lateReportTask.id}`, adminSession).expect(200)).body.status, 'COMPLETED');
+  assert.equal((await readHierarchy(supervisor.session)).reportFollowUpPending, undefined);
+  console.log('PASS: Retained supervisor updates stay private through save and replay and publish on initial or follow-up submission.');
 
   const reworkSupervisor = await createPerson(
     'same-day-supervisor',

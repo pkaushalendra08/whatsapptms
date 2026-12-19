@@ -276,6 +276,9 @@ async function verifyHierarchyTaskReport({
   );
   const otherShopNote = 'PDC-only report progress note';
   await note(otherShop, storeLeads[1].session, otherShopNote);
+  const retainedReportNote = 'PDC supervisor daily report note';
+  await ownerCall('post', '/tasks/hierarchy/updates', storeLeads[1].session)
+    .send({ taskId: otherShop.id, message: retainedReportNote, requestKey: randomUUID() }).expect(200);
   const photoWorker = await createWorker(
     'PDC PDF Evidence',
     'pdf-pdc-evidence@tms.invalid',
@@ -333,6 +336,18 @@ async function verifyHierarchyTaskReport({
     return matches[0];
   }
 
+  const draftRow = byTask(await read('PSA'), unsubmitted);
+  assert.deepEqual(draftRow.updates, []);
+  assert.ok(!draftRow.hierarchyUpdates?.length);
+  for (const [code, task, lead] of [['PSA', legacy, storeLeads[0]], ['PDC', otherShop, storeLeads[1]]]) {
+    const supervisorDraft = byTask(await read(code), task);
+    assert.deepEqual(supervisorDraft.updates, []);
+    assert.ok(!supervisorDraft.hierarchyUpdates?.length);
+    await ownerCall('post', '/tasks/hierarchy/report', lead.session)
+      .send({ localDate, requestKey: randomUUID() }).expect(200);
+  }
+  await ownerCall('post', '/tasks/daily-update/submit', pendingWorker.session)
+    .send({ localDate }).expect(200);
   const current = await read('PSA');
   const combinedRow = byTask(current, combined);
   const alice = update(
@@ -390,7 +405,7 @@ async function verifyHierarchyTaskReport({
   const forwardedEvidence = update(
     forwardedRow,
     'EMPLOYEE',
-    'PROGRESS',
+    'COMPLETED',
     'Forwarded employee original',
   );
   assert.deepEqual(forwardedRow.assignmentChains, [
@@ -454,7 +469,7 @@ async function verifyHierarchyTaskReport({
     Date.parse(pendingEvidence.recordedAt),
   );
   assert.notEqual(
-    update(unsubmittedRow, 'EMPLOYEE', 'PROGRESS', longNote, null).id,
+    update(unsubmittedRow, 'EMPLOYEE', 'PROGRESS', longNote).id,
     pendingUpdate.id,
   );
   assert.ok(
@@ -463,6 +478,7 @@ async function verifyHierarchyTaskReport({
   assert.match(byTask(current, legacy).updateText, new RegExp(legacyNote));
   assert.ok(!current.tasks.some(({ id }) => id === otherShop.id));
   const otherShopReport = await read('PDC');
+  update(byTask(otherShopReport, otherShop), 'SUPERVISOR', 'SUPERVISOR_UPDATE', retainedReportNote);
   assert.ok(!otherShopReport.tasks.some(({ id }) => id === combined.id));
   assert.match(
     byTask(otherShopReport, otherShop).updateText,

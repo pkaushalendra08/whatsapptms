@@ -134,20 +134,10 @@ module.exports = async function verifyTaskHistory({
   await request('get', events, sharedSession).expect(404);
   await request('get', updates, sharedSession).expect(404);
   await request('get', photo, sharedSession).expect(404);
-  assert.deepEqual(
-    (await request('get', photo, supervisor).expect(200)).body,
-    png,
-  );
-  assert.deepEqual((await request('get', photo).expect(200)).body, png);
-  assert.equal(
-    (await items(updates, supervisor)).find(({ id }) => id === completion.id)
-      .employeeId,
-    staff.id,
-  );
-  assert.equal(
-    (await items(updates)).find(({ id }) => id === completion.id).note,
-    'Completion evidence',
-  );
+  for (const viewer of [supervisor, adminSession]) {
+    await request('get', photo, viewer).expect(404);
+    assert.deepEqual(await items(updates, viewer), []);
+  }
   assert.equal((await items(events, anchorSession)).length, 1);
   await request('get', events, adminSession, otherCompany.id).expect(404);
   await request('get', photo, sharedSession, otherCompany.id).expect(404);
@@ -192,11 +182,12 @@ module.exports = async function verifyTaskHistory({
     [events, false],
     [updates, true],
   ]) {
-    const all = await items(endpoint + '?perPage=100');
+    const viewer = endpoint === updates ? sharedSession : adminSession;
+    const all = await items(endpoint + '?perPage=100', viewer);
     const received = [];
     for (let index = 1; index <= 3; index++) {
       const response = (
-        await request('get', endpoint + '?pageSize=10&page=' + index).expect(
+        await request('get', endpoint + '?pageSize=10&page=' + index, viewer).expect(
           200,
         )
       ).body;
@@ -223,6 +214,9 @@ module.exports = async function verifyTaskHistory({
   await request('post', moved + '/progress', anchorSession)
     .send({ action: 'PROGRESS', note: 'Before the reassignment.' })
     .expect(201);
+  await request('post', progress, anchorSession)
+    .send({ action: 'PROGRESS', note: 'Daily history check' }).expect(201);
+  await request('post', '/tasks/daily-update/submit', anchorSession).send({}).expect(200);
   await request('patch', '/employees/' + anchor.id)
     .send({
       name: 'Renamed History Anchor',

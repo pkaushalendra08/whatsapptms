@@ -215,14 +215,22 @@ describe('task hierarchy review', () => {
         scope: reviewScope,
         manager: { query } as unknown as EntityManager,
       };
-      await submitHierarchyReport(context, {
-        localDate: date,
-        requestKey: first,
-      });
-      await submitHierarchyReport(context, {
-        localDate: date,
-        requestKey: second,
-      });
+      await submitHierarchyReport(
+        context,
+        {
+          localDate: date,
+          requestKey: first,
+        },
+        jest.fn(),
+      );
+      await submitHierarchyReport(
+        context,
+        {
+          localDate: date,
+          requestKey: second,
+        },
+        jest.fn(),
+      );
       expect([...saved.values()]).toEqual(
         [firstEvidence, secondEvidence].map(
           ({ taskId, assignmentId, progressUpdateId }) => [
@@ -350,6 +358,7 @@ describe('task hierarchy review', () => {
         scope: reviewScope,
       },
       { localDate: date, requestKey: first },
+      jest.fn(),
     );
     const approvals = query.mock.calls.filter(
       ([sql, args]) =>
@@ -429,7 +438,7 @@ describe('task hierarchy review', () => {
       auth_version: 1,
     };
     await expect(
-      submitHierarchyReport({ actor, scope, manager }, {}),
+      submitHierarchyReport({ actor, scope, manager }, {}, jest.fn()),
     ).rejects.toBeInstanceOf(ForbiddenException);
     await expect(
       addHierarchyUpdate({ actor, scope, manager }, {}),
@@ -598,6 +607,7 @@ describe('task hierarchy review', () => {
           localDate,
           requestKey: first,
         },
+        jest.fn(),
       ),
     ).rejects.toThrow('Supervisor report not found');
     expect(query.mock.calls.some(([sql]) => sql.includes('INSERT INTO'))).toBe(

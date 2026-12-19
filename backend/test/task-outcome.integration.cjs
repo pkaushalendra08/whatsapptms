@@ -294,7 +294,7 @@ module.exports = async function verifyTaskOutcomes({
     'COMPLETED',
   );
   assert.deepEqual(
-    (await history(racePath)).map(({ action }) => action),
+    (await history(racePath, sharedSession)).map(({ action }) => action),
     outcome.status === 201 ? ['COMPLETED', 'INCOMPLETE'] : ['COMPLETED'],
   );
   console.log(

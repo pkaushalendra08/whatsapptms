@@ -1,3 +1,7 @@
+import {
+  hasDailyDrafts,
+  publishedProgressTable,
+} from '../task/task-daily-draft';
 import { BadRequestException } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import { id } from '../core/core.service';
@@ -99,7 +103,7 @@ const liveSummary = (deletedTasksAvailable: boolean, reschedules: boolean) => `
     }) AS "totalPendingTasks",
     COALESCE((SELECT jsonb_agg(report_employees ORDER BY lower("employeeName"), "employeeId") FROM report_employees), '[]'::jsonb) AS "employeeTaskBreakdown"`;
 
-const historicalSummary = (reschedules: boolean) => `
+const historicalSummary = (reschedules: boolean, progressTable: string) => `
   WITH bounds AS (
     SELECT $2::date::timestamp AT TIME ZONE 'Asia/Kolkata' AS window_start,
       LEAST(($3::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata', now()) AS cutoff,
@@ -119,7 +123,7 @@ const historicalSummary = (reschedules: boolean) => `
       a.unassigned_at < b.cutoff AND (
         (NOT b.has_placement AND a.started_at >= b.window_start AND a.started_at < b.cutoff)
         OR EXISTS (
-          SELECT 1 FROM public.task_progress_updates p
+          SELECT 1 FROM ${progressTable} p
           WHERE p.company_id = a.company_id AND p.assignment_id = a.id
             AND p.occurred_at >= b.window_start AND p.occurred_at < b.cutoff
             AND (NOT b.has_placement OR (p.employee_name IS NOT NULL
@@ -130,7 +134,7 @@ const historicalSummary = (reschedules: boolean) => `
     JOIN public.tasks t ON t.company_id = $1 AND t.created_at >= b.window_start AND t.created_at < b.cutoff
     JOIN public.task_assignments a ON a.company_id = t.company_id AND a.task_id = t.id AND a.assigned_at < b.cutoff
     LEFT JOIN LATERAL (
-      SELECT p.id, p.department_id FROM public.task_progress_updates p
+      SELECT p.id, p.department_id FROM ${progressTable} p
       WHERE p.company_id = a.company_id AND p.assignment_id = a.id AND p.kind = 'COMPLETED'
         AND p.employee_name IS NOT NULL AND p.recorded_at < b.cutoff
       ORDER BY p.recorded_at DESC, p.id DESC LIMIT 1
@@ -170,12 +174,13 @@ export async function dailySummary(
 
   const reschedules = await reschedulesAvailable(db);
   const [summary] = period
-    ? await db.query(historicalSummary(reschedules), [
-        companyId,
-        period.startDate,
-        period.endDate,
-        departmentId,
-      ])
+    ? await db.query(
+        historicalSummary(
+          reschedules,
+          publishedProgressTable(await hasDailyDrafts(db)),
+        ),
+        [companyId, period.startDate, period.endDate, departmentId],
+      )
     : await db.query(
         liveSummary(await taskDeletionAvailable(db), reschedules),
         [companyId, departmentId],

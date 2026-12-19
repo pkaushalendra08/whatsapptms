@@ -10,6 +10,7 @@ import type { EntityManager } from 'typeorm';
 import { id, type Actor, type WorkScope } from '../core/core.service';
 import { supervisedEmployee } from '../core/supervisor-scope';
 import type { completionPhoto } from './completion-photo';
+import { dailyDraftsAvailable } from './task-daily-draft';
 import {
   lockEmployeeDay,
   lockHierarchyCompany,
@@ -34,6 +35,7 @@ type Context = {
   scope: WorkScope;
   reportingAvailable?: boolean;
   reschedulesAvailable?: boolean;
+  dailyDraftsAvailable?: boolean;
 };
 type Target = { itemId: string; revision: number };
 type Rejection = Target & { remark: string };
@@ -179,12 +181,17 @@ export async function hierarchyAvailable(manager: EntityManager) {
 async function temporaryReportingAvailable(context: Context) {
   if (context.reportingAvailable !== undefined)
     return context.reportingAvailable;
-  const [schema]: { reporting: boolean; reschedules: boolean }[] =
-    await context.manager.query(
-      `SELECT to_regclass('public.temporary_reporting_submissions') IS NOT NULL AS reporting,
-       to_regclass('public.task_reschedule_requests') IS NOT NULL AS reschedules`,
-    );
+  const [schema]: {
+    reporting: boolean;
+    reschedules: boolean;
+    drafts: boolean;
+  }[] = await context.manager.query(
+    `SELECT to_regclass('public.temporary_reporting_submissions') IS NOT NULL AS reporting,
+       to_regclass('public.task_reschedule_requests') IS NOT NULL AS reschedules,
+       ${dailyDraftsAvailable} AS drafts`,
+  );
   context.reschedulesAvailable = schema?.reschedules === true;
+  context.dailyDraftsAvailable = schema?.drafts === true;
   context.reportingAvailable = schema?.reporting === true;
   return context.reportingAvailable;
 }
@@ -377,8 +384,15 @@ export async function readHierarchyItems(
   );
 }
 
+// Bound to the author's exact assignment, including a saved update carried into today.
+const pendingRetainedProgress = `EXISTS (
+  SELECT 1 FROM public.task_progress_updates p
+  WHERE p.company_id = a.company_id AND p.assignment_id = a.id
+    AND p.recorded_by_user_id = $3 AND p.daily_draft
+)`;
+
 async function readRetainedTasks(
-  { manager, actor, scope }: Context,
+  context: Context,
   date: string,
   {
     includeProgressToday = false,
@@ -386,39 +400,44 @@ async function readRetainedTasks(
   }: { includeProgressToday?: boolean; followUpIds?: string[] } = {},
 ): Promise<RetainedTask[]> {
   if (followUpIds?.length === 0) return [];
+  const { manager, actor, scope } = context;
+  await temporaryReportingAvailable(context);
+  const drafts = context.dailyDraftsAvailable;
   // Older Supervisor Done updates could omit a note and are terminal on their assignment.
   // Their progress and completion timestamps were captured in separate statements.
   const progressToday = includeProgressToday || followUpIds;
   const progressJoin = progressToday
     ? `LEFT JOIN LATERAL (
-       SELECT p.id, p.note FROM public.task_progress_updates p
+       SELECT p.id, p.note${drafts ? ', p.daily_draft, p.recorded_at' : ''} FROM public.task_progress_updates p
        WHERE p.company_id = a.company_id AND p.assignment_id = a.id
          AND p.recorded_by_user_id = $3 AND p.source = 'WEB'
-         AND p.kind IN ('PROGRESS', 'COMPLETED')
-         AND p.recorded_at >= $4::date::timestamp AT TIME ZONE 'Asia/Kolkata'
          AND p.recorded_at < ($4::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'
-         AND (p.note ~ '[^[:space:]]' OR (
-           p.kind = 'COMPLETED' AND a.status = 'COMPLETED' AND p.recorded_at <= a.completed_at
-           AND a.completed_at < ($4::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'
+         AND (${drafts ? 'p.daily_draft OR ' : ''}(
+           p.kind IN ('PROGRESS', 'COMPLETED')
+           AND p.recorded_at >= $4::date::timestamp AT TIME ZONE 'Asia/Kolkata'
+           AND (p.note ~ '[^[:space:]]' OR (
+             p.kind = 'COMPLETED' AND a.status = 'COMPLETED' AND p.recorded_at <= a.completed_at
+             AND a.completed_at < ($4::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'
+           ))
          ))
        ORDER BY p.recorded_at DESC, p.id DESC LIMIT 1
      ) progress ON true`
     : '';
   return manager.query(
     `SELECT t.id AS "taskId", a.id AS "assignmentId", t.title,
-       ${followUpIds ? 'COALESCE(note.message, progress.note) AS message' : 'note.message'}
+       ${followUpIds ? `COALESCE(${drafts ? 'CASE WHEN progress.daily_draft AND progress.recorded_at > note.occurred_at THEN progress.note END, ' : ''}note.message, progress.note) AS message` : 'note.message'}
        ${progressToday ? ', progress.id IS NOT NULL AS "hasProgressToday"' : ''}
      FROM public.task_assignments a
      JOIN public.tasks t ON t.company_id = a.company_id AND t.id = a.task_id
      LEFT JOIN LATERAL (
-       SELECT h.message FROM public.task_hierarchy_events h
+       SELECT h.message, h.occurred_at FROM public.task_hierarchy_events h
        WHERE h.company_id = a.company_id AND h.assignment_id = a.id AND h.item_id IS NULL
          AND h.actor_user_id = $3 AND h.event_type = 'SUPERVISOR_UPDATE' AND h.local_date = $4::date
        ORDER BY h.occurred_at DESC, h.id DESC LIMIT 1
      ) note ON true
      ${progressJoin}
      WHERE a.company_id = $1 AND a.employee_id = $2 AND a.unassigned_at IS NULL
-       AND (t.department_id IS NULL OR t.department_id = ANY($5::uuid[]))
+       AND (t.department_id IS NULL OR t.department_id = ANY($5::uuid[])${drafts ? ` OR ${pendingRetainedProgress}` : ''})
        AND a.started_at < ($4::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'
        AND (a.completed_at IS NULL OR a.completed_at >= $4::date::timestamp AT TIME ZONE 'Asia/Kolkata')
        ${followUpIds ? 'AND a.id = ANY($6::uuid[])' : ''}
@@ -461,23 +480,23 @@ async function readFollowUpAssignments(
      FROM public.supervisor_task_reports r
      JOIN public.task_assignments a ON a.company_id = r.company_id AND a.employee_id = $2
      JOIN public.tasks t ON t.company_id = a.company_id AND t.id = a.task_id
-     JOIN public.company_memberships issuer ON issuer.company_id = a.company_id
+     LEFT JOIN public.company_memberships issuer ON issuer.company_id = a.company_id
        AND issuer.user_id = a.assigned_by_user_id AND issuer.role = 'ADMIN'
      LEFT JOIN LATERAL (
        SELECT array_agg(DISTINCT recipient.id) AS ids ${forwardingHistoryFrom('a.company_id', 'a.task_id')}
          AND source.id = a.id AND recipient.unassigned_at IS NULL ${actionableRecipient}
      ) forwarded ON true
      WHERE r.company_id = $1 AND r.id = $4 AND r.supervisor_user_id = $3
-       AND a.assigned_at > r.submitted_at
        AND a.assigned_at < (r.local_date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'
-       AND to_jsonb(t)->>'deleted_at' IS NULL AND (${supervisorPlacement('$5', '$2')})
-       AND (a.unassigned_at IS NULL OR forwarded.ids IS NOT NULL ${temporaryHandoff})
+       AND to_jsonb(t)->>'deleted_at' IS NULL
        AND ($6::uuid[] IS NULL OR a.id = ANY($6))
+       AND ((issuer.user_id IS NOT NULL AND a.assigned_at > r.submitted_at AND (${supervisorPlacement('$5', '$2')})
+       AND (a.unassigned_at IS NULL OR forwarded.ids IS NOT NULL ${temporaryHandoff})
        AND NOT EXISTS (
          SELECT 1 FROM public.task_hierarchy_events h
          WHERE h.company_id = a.company_id AND h.task_id = a.task_id AND h.assignment_id = a.id
            AND h.supervisor_report_id = r.id AND h.event_type = 'SUPERVISOR_REPORT_SUBMITTED' AND h.item_id IS NULL
-       )
+       ))${context.dailyDraftsAvailable ? ` OR (a.unassigned_at IS NULL AND ${pendingRetainedProgress})` : ''})
      ${
        reporting
          ? `UNION ALL
@@ -635,7 +654,12 @@ async function readSubmittedSupervisorUpdates(
     evidence?: Partial<SubmittedSupervisorUpdate>;
   })[] = await manager.query(
     `SELECT h.id, h.task_id AS "taskId", h.assignment_id AS "assignmentId",
-       h.message, CASE WHEN a.assigned_at > r.submitted_at THEN h.occurred_at ELSE r.submitted_at END AS "submittedAt",
+       h.message, CASE WHEN EXISTS (
+         SELECT 1 FROM public.task_hierarchy_events marker WHERE marker.company_id = r.company_id
+           AND marker.supervisor_report_id = r.id AND marker.task_id IS NULL
+           AND marker.event_type = 'SUPERVISOR_REPORT_SUBMITTED' AND marker.occurred_at <= h.occurred_at
+         OFFSET 1
+       ) THEN h.occurred_at ELSE r.submitted_at END AS "submittedAt",
        to_char(r.local_date, 'YYYY-MM-DD') AS "localDate",
        r.id AS "reportId", NULL::jsonb AS evidence
      FROM public.task_hierarchy_events h
@@ -1151,7 +1175,11 @@ async function replayReport(context: Context, report: SupervisorReport) {
   return { report, items };
 }
 
-export async function submitHierarchyReport(context: Context, input: unknown) {
+export async function submitHierarchyReport(
+  context: Context,
+  input: unknown,
+  rollup: (taskId: string) => Promise<void>,
+) {
   const { manager, actor, scope } = context;
   if (actor.role !== 'SUPERVISOR') throw new ForbiddenException();
   const body = hierarchyInput(input);
@@ -1220,11 +1248,12 @@ export async function submitHierarchyReport(context: Context, input: unknown) {
       const locked = new Set(
         initialRetained.map(({ assignmentId }) => assignmentId),
       );
-      const retained = (
-        await readRetainedTasks(context, date, {
-          followUpIds: previous ? followUpIds : undefined,
-        })
-      ).filter(({ message }) => previous || Boolean(message?.trim()));
+      const currentRetained = await readRetainedTasks(context, date, {
+        followUpIds: previous ? followUpIds : undefined,
+      });
+      const retained = currentRetained.filter(
+        ({ message }) => previous || Boolean(message?.trim()),
+      );
       if (previous) {
         if (
           retained.length !== followUpIds.length ||
@@ -1237,7 +1266,7 @@ export async function submitHierarchyReport(context: Context, input: unknown) {
             'Update all newly assigned tasks before submitting the report.',
           );
       } else if (
-        retained.some(({ assignmentId }) => !locked.has(assignmentId))
+        currentRetained.some(({ assignmentId }) => !locked.has(assignmentId))
       ) {
         throw new ConflictException(
           'A retained task changed. Refresh and submit the report again.',
@@ -1283,6 +1312,34 @@ export async function submitHierarchyReport(context: Context, input: unknown) {
        VALUES ($1, $2, $3, $4) RETURNING id`,
             [scope.companyId, actor.id, date, requestKey],
           );
+      if (context.dailyDraftsAvailable && currentRetained.length) {
+        // Only the submitted supervisor's retained assignments can change the shared queue.
+        const completed: { taskId: string }[] = await manager.query(
+          `WITH published AS (
+             UPDATE public.task_progress_updates p SET daily_draft = false
+             FROM public.task_assignments a
+             WHERE a.company_id = $1 AND a.employee_id = $2 AND a.id = ANY($4::uuid[])
+               AND a.unassigned_at IS NULL AND p.company_id = a.company_id AND p.assignment_id = a.id
+               AND p.recorded_by_user_id = $3 AND p.daily_draft
+             RETURNING p.assignment_id, p.kind, p.recorded_at
+           ), completed AS (
+             SELECT assignment_id, max(recorded_at) AS completed_at FROM published
+             WHERE kind = 'COMPLETED' GROUP BY assignment_id
+           ), changed AS (
+             UPDATE public.task_assignments a SET status = 'COMPLETED', completed_at = c.completed_at,
+               updated_at = clock_timestamp()
+             FROM completed c WHERE a.company_id = $1 AND a.id = c.assignment_id AND a.status = 'IN_PROGRESS'
+             RETURNING a.task_id
+           ) SELECT DISTINCT task_id AS "taskId" FROM changed`,
+          [
+            scope.companyId,
+            scope.employeeId,
+            actor.id,
+            currentRetained.map(({ assignmentId }) => assignmentId),
+          ],
+        );
+        for (const { taskId } of completed) await rollup(taskId);
+      }
       await appendEvent(context, 'SUPERVISOR_REPORT_SUBMITTED', {
         taskId: null,
         assignmentId: null,

@@ -438,6 +438,11 @@ module.exports = async function verifyTaskForwarding({
   assert.deepEqual(forwardedListRow.forwardedAssignments, expectedForwarding);
   await request('get', taskPath(task), second.session).expect(404);
   await progress(task, bobSession, 'COMPLETED', { note: 'Co-assignee done' });
+  assert.equal((await detail(task)).status, 'IN_PROGRESS');
+  await progress(teamTask, aliceSession, 'PROGRESS', { note: 'Working on the team task' });
+  await request('post', '/tasks/daily-update/submit', aliceSession).send({}).expect(200);
+  assert.equal((await detail(task, first.session)).status, 'IN_PROGRESS');
+  await request('post', '/tasks/daily-update/submit', bobSession).send({}).expect(200);
   assert.equal((await detail(task)).status, 'COMPLETED');
   expectFlags(await detail(task, first.session), false, true);
   const doneList = await request('get', '/tasks', first.session)

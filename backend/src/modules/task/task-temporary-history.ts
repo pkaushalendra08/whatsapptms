@@ -7,6 +7,7 @@ import {
 } from '../core/database-page';
 import type { WorkScope } from '../core/core.service';
 import { temporaryAssignmentSupervisor } from './task-visibility';
+import { hasDailyDrafts, publishedProgressTable } from './task-daily-draft';
 import {
   effectiveAssignmentDue,
   unfrozenAssignment,
@@ -35,7 +36,9 @@ const ownedAssignments = `SELECT a.*, responsible.user_id AS supervisor_id
         AND viewer.employee_id = $3 AND viewer.role = 'SUPERVISOR'
     ))`;
 
-const recentProgress = `FROM public.task_progress_updates p
+const recentProgress = (
+  dailyDrafts: boolean,
+) => `FROM ${publishedProgressTable(dailyDrafts)} p
   LEFT JOIN public.users recorder ON recorder.id = p.recorded_by_user_id
   WHERE p.company_id = a.company_id AND p.assignment_id = a.id AND ${progressKinds}
   ORDER BY p.recorded_at DESC, p.id DESC LIMIT 1`;
@@ -46,6 +49,7 @@ export async function temporaryEmployeeTaskPage(
   employeeId: string,
   query: PageQuery,
   reschedulesAvailable = false,
+  dailyDrafts = false,
 ) {
   const pagination = readPagination(query) ?? { page: 1, perPage: 25 };
   const parameters = [scope.companyId, employeeId, scope.employeeId];
@@ -76,7 +80,7 @@ export async function temporaryEmployeeTaskPage(
        (SELECT count(DISTINCT a.task_id)::int FROM public.task_assignments a
         WHERE a.company_id = $1 AND a.temporary_employee_id = $2
           AND a.unassigned_at IS NULL AND a.status <> 'COMPLETED') AS "incompleteActiveTasks"
-     FROM effective a LEFT JOIN LATERAL (SELECT p.kind ${recentProgress}) latest ON true`,
+     FROM effective a LEFT JOIN LATERAL (SELECT p.kind ${recentProgress(dailyDrafts)}) latest ON true`,
     parameters,
   );
 
@@ -96,7 +100,7 @@ export async function temporaryEmployeeTaskPage(
        ${reschedulesAvailable ? 'JOIN public.tasks task ON task.company_id = a.company_id AND task.id = a.task_id' : ''}
        JOIN public.users assigner ON assigner.id = a.assigned_by_user_id
        LEFT JOIN public.users supervisor ON supervisor.id = a.supervisor_id
-       LEFT JOIN LATERAL (SELECT ${progressFields} ${recentProgress}) latest ON true
+       LEFT JOIN LATERAL (SELECT ${progressFields} ${recentProgress(dailyDrafts)}) latest ON true
        GROUP BY a.task_id
      )
      SELECT t.id, t.reference_id AS "referenceId", t.title, t.description,
@@ -127,7 +131,7 @@ export async function temporaryEmployeeTaskProgress(
     manager,
     `SELECT ${progressFields}
      FROM (${ownedAssignments}) a
-     JOIN public.task_progress_updates p ON p.company_id = a.company_id AND p.assignment_id = a.id
+     JOIN ${publishedProgressTable(await hasDailyDrafts(manager))} p ON p.company_id = a.company_id AND p.assignment_id = a.id
      LEFT JOIN public.users recorder ON recorder.id = p.recorded_by_user_id
      WHERE a.task_id = $4 AND ${progressKinds}`,
     parameters,

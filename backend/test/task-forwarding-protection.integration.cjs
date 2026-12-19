@@ -358,6 +358,12 @@ module.exports = async function verifyTaskForwardingProtection({
     'COMPLETED',
     'Other assignment complete.',
   );
+  assert.equal((await detail(task)).status, 'IN_PROGRESS');
+  await updateProgress(moveTask, employeeSession, 'PROGRESS', 'Working on the department move');
+  await updateProgress(ordinary, directSession, 'PROGRESS', 'Working on the ordinary task');
+  for (const session of [employeeSession, directSession]) {
+    await call('post', '/tasks/daily-update/submit', session, company.id).send({}).expect(200);
+  }
   assert.equal((await detail(task)).status, 'COMPLETED');
   await edit(
     task,

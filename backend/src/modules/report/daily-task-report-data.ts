@@ -1,3 +1,7 @@
+import {
+  dailyDraftsAvailable,
+  publishedProgressTable,
+} from '../task/task-daily-draft';
 import { BadRequestException } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import { temporaryAssignmentSupervisor } from '../task/task-visibility';
@@ -131,7 +135,7 @@ END`;
 
 // Some migrated direct items have no independent receipt event for the reroute.
 // When a later write obscures the reroute date, suppress the ambiguous stage.
-const hierarchyProjection = (reporting: boolean) => {
+const hierarchyProjection = (reporting: boolean, progressTable: string) => {
   const workerName = reporting
     ? `CASE WHEN a.employee_id IS NULL THEN e.name || ' for ' || p.employee_name || ' (Temporary)'
          ELSE COALESCE(p.employee_name, e.name) END`
@@ -154,6 +158,13 @@ const hierarchyProjection = (reporting: boolean) => {
     WHERE h.occurred_at < bounds.day_end AND h.message ~ '[^[:space:]]'
       AND ((h.actor_role = 'SUPERVISOR' AND h.event_type IN ('SUPERVISOR_UPDATE', 'SUPERVISOR_REJECTED'))
         OR (h.actor_role = 'ADMIN' AND h.event_type = 'ADMIN_REJECTED'))
+      AND (h.item_id IS NOT NULL OR h.event_type <> 'SUPERVISOR_UPDATE' OR EXISTS (
+        SELECT 1 FROM public.task_hierarchy_events sent
+        WHERE sent.company_id = h.company_id AND sent.assignment_id = h.assignment_id AND sent.item_id IS NULL
+          AND sent.actor_user_id = h.actor_user_id AND sent.local_date = h.local_date AND sent.message = h.message
+          AND sent.event_type = 'SUPERVISOR_REPORT_SUBMITTED' AND sent.supervisor_report_id IS NOT NULL
+          AND sent.occurred_at >= h.occurred_at AND sent.occurred_at < bounds.day_end
+      ))
   ), hierarchy_cycles AS (
     SELECT i.company_id, i.task_id, i.assignment_id, i.id AS review_item_id,
       p.id AS progress_update_id, p.kind::text AS kind, p.recorded_at,
@@ -203,7 +214,7 @@ const hierarchyProjection = (reporting: boolean) => {
            CASE WHEN p.photo_drive_file_id IS NOT NULL THEN p.photo_drive_web_view_link END AS photo_link
     FROM tasks_in_scope t
     JOIN public.task_assignments a ON a.company_id = t.company_id AND a.task_id = t.id
-    JOIN public.task_progress_updates p ON p.company_id = a.company_id AND p.assignment_id = a.id
+    JOIN ${progressTable} p ON p.company_id = a.company_id AND p.assignment_id = a.id
     JOIN public.company_memberships member ON member.company_id = a.company_id
       AND member.user_id = p.recorded_by_user_id AND member.role = 'EMPLOYEE'
       AND (member.employee_id = a.employee_id${
@@ -260,7 +271,7 @@ const hierarchyProjection = (reporting: boolean) => {
   )`;
 };
 
-const temporaryProjection = (reporting: boolean) => `
+const temporaryProjection = (reporting: boolean, progressTable: string) => `
   , temporary_roster AS (
     SELECT DISTINCT ON (a.task_id, a.temporary_employee_id)
       a.task_id, a.temporary_employee_id,
@@ -318,7 +329,7 @@ const temporaryProjection = (reporting: boolean) => `
     JOIN public.task_assignments a ON a.company_id = t.company_id AND a.task_id = t.id
       AND a.assignment_type = 'TEMPORARY'
     JOIN public.temporary_employees te ON te.company_id = a.company_id AND te.id = a.temporary_employee_id
-    JOIN public.task_progress_updates p ON p.company_id = a.company_id AND p.assignment_id = a.id
+    JOIN ${progressTable} p ON p.company_id = a.company_id AND p.assignment_id = a.id
     JOIN public.users recorder ON recorder.id = p.recorded_by_user_id
     ${
       reporting
@@ -341,6 +352,7 @@ const reportTasks = (
   temporaryAvailable: boolean,
   reportingAvailable: boolean,
   reschedules: boolean,
+  progressTable: string,
 ) => `
   WITH bounds AS (
     SELECT $3::date::timestamp AT TIME ZONE 'Asia/Kolkata' AS day_start,
@@ -353,7 +365,7 @@ const reportTasks = (
       AND (t.shop_id = $2::uuid OR ($2::uuid IS NULL AND t.shop_id IS NULL))
       AND (t.status <> 'COMPLETED' OR
            (t.completed_at >= bounds.day_start AND t.completed_at < bounds.day_end))
-  )${hierarchyAvailable ? hierarchyProjection(reportingAvailable) : ''}${temporaryAvailable ? temporaryProjection(reportingAvailable) : ''}, eligible_updates AS (
+  )${hierarchyAvailable ? hierarchyProjection(reportingAvailable, progressTable) : ''}${temporaryAvailable ? temporaryProjection(reportingAvailable, progressTable) : ''}, eligible_updates AS (
     SELECT a.task_id, a.employee_id, p.id, p.recorded_at,
            COALESCE(p.employee_name, e.name) AS "personName",
            CASE WHEN p.note ~ '[^[:space:]]' THEN p.note END AS note,
@@ -361,7 +373,7 @@ const reportTasks = (
            CASE WHEN p.photo_drive_file_id IS NOT NULL THEN p.photo_drive_web_view_link END AS "photoWebViewLink"
     FROM tasks_in_scope t
     JOIN public.task_assignments a ON a.company_id = t.company_id AND a.task_id = t.id
-    JOIN public.task_progress_updates p ON p.company_id = a.company_id AND p.assignment_id = a.id
+    JOIN ${progressTable} p ON p.company_id = a.company_id AND p.assignment_id = a.id
     JOIN public.employees e ON e.company_id = a.company_id AND e.id = a.employee_id
     CROSS JOIN bounds
     WHERE p.source = 'WEB' AND p.kind IN ('COMPLETED', 'PROGRESS')
@@ -546,12 +558,14 @@ export async function readDailyTaskReportData(
     temporaryAvailable: boolean;
     reportingAvailable: boolean;
     reschedules: boolean;
+    dailyDrafts: boolean;
   }[] = await db.query(`
     SELECT to_regclass('public.task_hierarchy_items') IS NOT NULL
       AND to_regclass('public.task_hierarchy_events') IS NOT NULL AS "hierarchyAvailable",
       to_regclass('public.temporary_employees') IS NOT NULL AS "temporaryAvailable",
       to_regclass('public.temporary_reporting_submissions') IS NOT NULL AS "reportingAvailable",
-      to_regclass('public.task_reschedule_requests') IS NOT NULL AS reschedules
+      to_regclass('public.task_reschedule_requests') IS NOT NULL AS reschedules,
+      ${dailyDraftsAvailable} AS "dailyDrafts"
   `);
   const rows: ReportTaskRow[] = await db.query(
     reportTasks(
@@ -559,6 +573,7 @@ export async function readDailyTaskReportData(
       schema?.temporaryAvailable === true,
       schema?.reportingAvailable === true,
       schema?.reschedules === true,
+      publishedProgressTable(schema?.dailyDrafts === true),
     ),
     [companyId, shopId, reportDate],
   );

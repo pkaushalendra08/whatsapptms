@@ -250,6 +250,7 @@ export async function taskHistoryPage(
   type: 'assignment' | 'progress',
   query: HistoryPageQuery,
   includeTemporary = false,
+  draftViewer?: string,
 ) {
   const page = Number(taskQueryString(query.page, 'page') ?? 1);
   const requestedSize = taskQueryString(query.perPage, 'perPage');
@@ -284,9 +285,10 @@ export async function taskHistoryPage(
       WHERE person.entry ? 'temporaryEmployeeId'
     ) OR ${previousRoster} IS DISTINCT FROM ${nextRoster})`
         : '')
-    : includeTemporary
-      ? mixedProgressFrom
-      : progressFrom;
+    : (includeTemporary ? mixedProgressFrom : progressFrom) +
+      (draftViewer
+        ? ' AND (NOT p.daily_draft OR (a.employee_id = $3 AND p.recorded_by_user_id = $7))'
+        : '');
   const order = assignment
     ? 'h.occurred_at, h.id'
     : 'p.recorded_at DESC, p.id DESC';
@@ -331,6 +333,7 @@ export async function taskHistoryPage(
       scope.supervisorDepartmentIds ?? null,
       perPage,
       page,
+      ...(draftViewer && !assignment ? [draftViewer] : []),
     ],
   );
   return result;
@@ -342,6 +345,7 @@ export async function taskHistoryPhoto(
   task: string,
   update: string,
   includeTemporary = false,
+  draftViewer?: string,
 ): Promise<TaskPhoto> {
   const [photo]: {
     bytes: Buffer | null;
@@ -354,6 +358,7 @@ export async function taskHistoryPhoto(
        p.photo_drive_file_id AS "driveFileId", p.photo_size_bytes AS size,
        p.photo_sha256 AS sha256
      ${includeTemporary ? mixedProgressFrom : progressFrom} AND p.id = $5
+       ${draftViewer ? 'AND (NOT p.daily_draft OR (a.employee_id = $3 AND p.recorded_by_user_id = $6))' : ''}
        AND (p.photo_bytes IS NOT NULL OR p.photo_drive_file_id IS NOT NULL)`,
     [
       scope.companyId,
@@ -361,6 +366,7 @@ export async function taskHistoryPhoto(
       scope.employeeId,
       scope.supervisorDepartmentIds ?? null,
       update,
+      ...(draftViewer ? [draftViewer] : []),
     ],
   );
   if (photo?.mime) {

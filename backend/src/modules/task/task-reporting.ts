@@ -119,11 +119,18 @@ export function employeeReportingJoin(
   reschedulesAvailable = false,
   detail = false,
   personParameter?: number,
+  dailyDrafts = false,
 ) {
   const submitted = `EXISTS (SELECT 1 FROM public.temporary_reporting_submissions s
     WHERE s.company_id = r.company_id AND s.assignment_id = r.assignment_id)`;
   const today = "(statement_timestamp() AT TIME ZONE 'Asia/Kolkata')::date";
-  const awaiting = `x.status = 'COMPLETED' AND (NOT (${submitted}) OR (
+  const draft = dailyDrafts
+    ? `last_update.daily_draft AND (last_update.recorded_at AT TIME ZONE 'Asia/Kolkata')::date = ${today}`
+    : 'false';
+  const status = dailyDrafts
+    ? `CASE WHEN ${draft} THEN CASE WHEN last_update.kind = 'COMPLETED' THEN 'COMPLETED' ELSE 'IN_PROGRESS' END::public.work_status ELSE x.status END`
+    : 'x.status';
+  const awaiting = `(${status}) = 'COMPLETED' AND (${draft} OR NOT (${submitted}) OR (
     (x.completed_at AT TIME ZONE 'Asia/Kolkata')::date = ${today} AND NOT EXISTS (
       SELECT 1 FROM public.temporary_reporting_submissions s WHERE s.company_id = r.company_id
         AND s.assignment_id = r.assignment_id AND s.progress_update_id = last_update.id)))`;
@@ -145,12 +152,12 @@ export function employeeReportingJoin(
         WHEN count(*) > 0 THEN 'COMPLETED'::public.work_status END AS status,
       bool_or(entry."awaitingDailySubmission") AS awaiting, bool_and(entry."hierarchyCompleted") AS finalized
     FROM (SELECT x.id AS "assignmentId", te.id AS "temporaryEmployeeId", te.name AS "temporaryEmployeeName",
-        x.status, r.revision, (${submitted}) AS submitted, (${awaiting}) AS "awaitingDailySubmission", (${released}) AS "hierarchyCompleted"
+        ${status} AS status, r.revision, (${submitted}) AS submitted, (${awaiting}) AS "awaitingDailySubmission", (${released}) AS "hierarchyCompleted"
         ${
           reschedulesAvailable
             ? `, ${effectiveAssignmentDue('x', 't')} AS "dueDate",
           NOT (${unfrozenAssignment('x')}) AS frozen,
-          (x.status = 'IN_PROGRESS' AND te.is_active AND ${unfrozenAssignment('x')} AND ${availableRescheduleReviewer('x', 't')}) AS "canRequestReschedule"`
+          ((${status}) = 'IN_PROGRESS' AND te.is_active AND ${unfrozenAssignment('x')} AND ${availableRescheduleReviewer('x', 't')}) AS "canRequestReschedule"`
             : ''
         }
       FROM public.temporary_reporting_responsibilities r
@@ -158,7 +165,7 @@ export function employeeReportingJoin(
         AND x.id = r.assignment_id AND x.unassigned_at IS NULL
       JOIN public.temporary_employees te ON te.company_id = x.company_id AND te.id = x.temporary_employee_id
         AND te.department_id = t.department_id
-      LEFT JOIN LATERAL (SELECT p.id FROM public.task_progress_updates p
+      LEFT JOIN LATERAL (SELECT p.id${dailyDrafts ? ', p.daily_draft, p.kind, p.recorded_at' : ''} FROM public.task_progress_updates p
         WHERE p.company_id = r.company_id AND p.assignment_id = r.assignment_id
           AND p.source = 'WEB' AND p.kind IN ('PROGRESS','COMPLETED') AND p.recorded_at >= r.changed_at
         ORDER BY p.recorded_at DESC,p.id DESC LIMIT 1) last_update ON true

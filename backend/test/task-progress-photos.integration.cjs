@@ -105,7 +105,7 @@ async function verifyTaskProgressPhotos({
   const createTask = async (title, assignee) =>
     (await request('post', '/tasks').send(draft(title, assignee)).expect(201))
       .body;
-  const updates = async (task, viewer = adminSession) =>
+  const updates = async (task, viewer = worker) =>
     (await request('get', `/tasks/${task.id}/updates`, viewer).expect(200)).body
       .items;
   const assignment = async (task) =>

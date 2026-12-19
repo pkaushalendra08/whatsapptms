@@ -380,6 +380,7 @@ module.exports = async function verifyTaskDepartments({
   );
   await requests('post', progress, sharedSession)
     .field('action', 'COMPLETED')
+    .field('note', 'Floor work complete')
     .attach('photo', png, { filename: 'fixture.png', contentType: 'image/png' })
     .expect(201);
   const [{ id: completion }] = (
@@ -409,8 +410,8 @@ module.exports = async function verifyTaskDepartments({
     200,
   );
   const history = (await requests('get', updates).expect(200)).body.items;
-  assert.ok(history.some(({ note }) => note === 'Working on it'));
-  assert.deepEqual((await requests('get', photo).expect(200)).body, png);
+  assert.deepEqual(history, []);
+  await requests('get', photo).expect(404);
   await assert.rejects(
     upgraded.query('UPDATE public.tasks SET department_id = $1 WHERE id = $2', [
       accountsA.id,

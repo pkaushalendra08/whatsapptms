@@ -696,6 +696,7 @@ export async function submitEmployeeDay(
   hierarchyAvailable = false,
   reportingAvailable = false,
   reschedules = false,
+  rollup?: (taskId: string) => Promise<void>,
 ) {
   let lockedTasks: Set<string> | undefined;
   if (hierarchyAvailable) {
@@ -757,6 +758,52 @@ export async function submitEmployeeDay(
         'Your eligible tasks changed. Review today’s updates and submit again.',
       ...summary,
     });
+
+  if (rollup) {
+    // Release the submitted assignment's history together. Only its last update
+    // determines the shared status and the evidence sent for review.
+    const reporting = row.reportingWork ?? [];
+    const changed: { taskId: string }[] = await manager.query(
+      `WITH selected AS (
+         SELECT DISTINCT ON (a.id) a.id AS assignment_id, p.id, p.kind, p.recorded_at,
+           CASE WHEN a.employee_id = $5 THEN a.assigned_at ELSE responsibility.changed_at END AS since
+         FROM public.task_assignments a
+         LEFT JOIN public.temporary_reporting_responsibilities responsibility
+           ON responsibility.company_id = a.company_id AND responsibility.assignment_id = a.id
+         JOIN public.task_progress_updates p ON p.company_id = a.company_id AND p.assignment_id = a.id
+         WHERE a.company_id = $1 AND a.unassigned_at IS NULL AND p.recorded_by_user_id = $2
+           AND p.source = 'WEB' AND p.kind IN ('PROGRESS','COMPLETED')
+           AND p.recorded_at >= $3::date::timestamp AT TIME ZONE 'Asia/Kolkata' AND p.recorded_at <= $4
+           AND ((a.employee_id = $5 AND a.task_id = ANY($6::uuid[])) OR p.id = ANY($7::uuid[]))
+         ORDER BY a.id, p.recorded_at DESC, p.id DESC
+       ), published AS (
+         UPDATE public.task_progress_updates p SET daily_draft = false
+         FROM selected s WHERE p.company_id = $1 AND p.assignment_id = s.assignment_id
+           AND p.daily_draft AND p.recorded_by_user_id = $2 AND p.recorded_at >= s.since
+           AND p.recorded_at >= $3::date::timestamp AT TIME ZONE 'Asia/Kolkata'
+           AND (p.recorded_at,p.id) <= (s.recorded_at,s.id)
+         RETURNING p.id
+       ), updated AS (
+         UPDATE public.task_assignments a SET
+           status = CASE WHEN p.kind = 'COMPLETED' THEN 'COMPLETED' ELSE 'IN_PROGRESS' END::public.work_status,
+           completed_at = CASE WHEN p.kind = 'COMPLETED' THEN p.recorded_at END,
+           updated_at = clock_timestamp()
+         FROM selected p JOIN published ON published.id = p.id
+         WHERE a.company_id = $1 AND a.id = p.assignment_id AND (a.status = 'COMPLETED' OR p.kind = 'COMPLETED')
+         RETURNING a.task_id
+       ) SELECT DISTINCT task_id AS "taskId" FROM updated`,
+      [
+        scope.companyId,
+        actorId,
+        row.localDate,
+        row.observedAt,
+        scope.employeeId,
+        row.eligibleTaskIds,
+        reporting.map(({ updateId }) => updateId),
+      ],
+    );
+    for (const { taskId } of changed) await rollup(taskId);
+  }
 
   if (summary.receipt) {
     const published = await publishEmployeeHierarchyUpdates(

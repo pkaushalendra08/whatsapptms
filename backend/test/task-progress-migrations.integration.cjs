@@ -113,7 +113,7 @@ module.exports = async function verifyTaskProgressMigrations(options) {
         INSERT INTO public.task_assignments (company_id, task_id, employee_id,
           assigned_by_user_id, status, assigned_at, started_at, completed_at, unassigned_at, updated_at)
         VALUES ($1, $2, $3, $4, $5::public.work_status, $6,
-          CASE WHEN $5::public.work_status <> 'PENDING' THEN $6::timestamptz END, $7, $8, $6) RETURNING id`,
+          CASE WHEN $5::public.work_status::text <> 'PENDING' THEN $6::timestamptz END, $7, $8, $6) RETURNING id`,
           [
             company.id,
             taskId,
@@ -640,8 +640,57 @@ module.exports = async function verifyTaskProgressMigrations(options) {
       [waitingDirect.id],
     ), { code: '23514', constraint: 'ck_hierarchy_admin_handoff' });
 
+    // Legacy completions include a submitted report and an employee who missed yesterday's submission.
+    const [{ observed, yesterday }] = await source.query("SELECT statement_timestamp()::text AS observed, (statement_timestamp() - interval '1 day')::text AS yesterday");
+    const pendingDone = await task('TSK-DFT001', 'IN_PROGRESS', observed);
+    const reportedDone = await task('TSK-DFT002', 'IN_PROGRESS', observed);
+    const missedDone = await task('TSK-DFT003', 'IN_PROGRESS', yesterday);
+    for (const [taskId, completedAt] of [[pendingDone, observed], [reportedDone, observed], [missedDone, yesterday]]) {
+      await source.query(`UPDATE public.tasks SET status = 'COMPLETED', completed_at = $2 WHERE id = $1`, [taskId, completedAt]);
+      await source.query(`WITH a AS (
+        INSERT INTO public.task_assignments (company_id, task_id, employee_id, assigned_by_user_id, status, assigned_at, started_at, completed_at)
+        VALUES ($1,$2,$3,$4,'COMPLETED',$5,$5,$5) RETURNING id
+      ) INSERT INTO public.task_progress_updates (company_id, assignment_id, kind, source, recorded_by_user_id, note, occurred_at, recorded_at)
+        SELECT $1, id, 'COMPLETED', 'WEB', $6, 'Done', $5, $5 FROM a`,
+      [company.id, taskId, employee.roster, supervisor.id, completedAt, employee.id]);
+    }
+    await source.query(`INSERT INTO public.employee_daily_task_submissions
+      (company_id,employee_id,local_date,submitted_at,eligible_task_count,updated_task_count,eligible_task_ids)
+      VALUES ($1,$2,($3::timestamptz AT TIME ZONE 'Asia/Kolkata')::date,$3,1,1,$4)`,
+    [company.id, employee.roster, observed, [reportedDone]]);
+    const receiptsBeforeUpgrade = await receipt();
+    const [{ beforeReport, atReport, afterReport }] = await source.query(`SELECT
+      day_start + interval '1 hour' AS "beforeReport", day_start + interval '2 hours' AS "atReport",
+      day_start + interval '3 hours' AS "afterReport" FROM
+      (SELECT date_trunc('day', now(), 'Asia/Kolkata') AS day_start) clock`);
+    await source.query(`INSERT INTO public.supervisor_task_reports
+      (company_id,supervisor_user_id,local_date,request_key,submitted_at)
+      VALUES ($1,$2,($3::timestamptz AT TIME ZONE 'Asia/Kolkata')::date,$4,$3)`,
+    [company.id, supervisor.id, atReport, randomUUID()]);
+    const retainedDone = [];
+    for (const [reference, time] of [['TSK-DFT004', beforeReport], ['TSK-DFT005', afterReport]]) {
+      const finished = new Date(time.getTime() + 5);
+      const taskId = await task(reference, 'IN_PROGRESS', time);
+      const assignmentId = await assign(taskId, supervisor, admin, 'COMPLETED', time, finished, null);
+      await source.query("UPDATE public.tasks SET status = 'COMPLETED', completed_at = $2 WHERE id = $1", [taskId, finished]);
+      await source.query(`INSERT INTO public.task_progress_updates
+        (company_id, assignment_id, kind, source, recorded_by_user_id, occurred_at, recorded_at)
+        VALUES ($1,$2,'COMPLETED','WEB',$3,$4,$4)`, [company.id, assignmentId, supervisor.id, time]);
+      retainedDone.push(taskId);
+    }
     assert.deepEqual((await source.runMigrations({ transaction: 'all' })).map(({ name }) => name),
       activeMigrations.slice(directMigrationIndex).map(({ name }) => name));
+    const migrated = await source.query(`SELECT t.status, a.status AS assignment, p.daily_draft
+      FROM public.tasks t JOIN public.task_assignments a ON a.company_id = t.company_id AND a.task_id = t.id
+      JOIN public.task_progress_updates p ON p.company_id = a.company_id AND p.assignment_id = a.id
+      WHERE t.id = ANY($1::uuid[]) ORDER BY t.reference_id`, [[pendingDone, reportedDone, missedDone, ...retainedDone]]);
+    assert.deepEqual(migrated, [
+      { status: 'IN_PROGRESS', assignment: 'IN_PROGRESS', daily_draft: true },
+      { status: 'COMPLETED', assignment: 'COMPLETED', daily_draft: false },
+      { status: 'IN_PROGRESS', assignment: 'IN_PROGRESS', daily_draft: true },
+      { status: 'COMPLETED', assignment: 'COMPLETED', daily_draft: false },
+      { status: 'IN_PROGRESS', assignment: 'IN_PROGRESS', daily_draft: true },
+    ]);
     assert.deepEqual(await source.runMigrations({ transaction: 'all' }), []);
     const reviewedItems = new Map((await source.query(
       `SELECT id, progress_update_id, stage, revision, supervisor_user_id, supervisor_report_id
@@ -685,7 +734,7 @@ module.exports = async function verifyTaskProgressMigrations(options) {
     assert.equal(preserved, historicalIds.length);
     assert.deepEqual(await savedLedger(), ledgerBefore);
     assert.deepEqual(await savedReport(), reportBefore);
-    assert.deepEqual(await receipt(), originalReceipt);
+    assert.deepEqual(await receipt(), receiptsBeforeUpgrade);
     assert.deepEqual(await savedAssignmentHistory(), assignmentHistoryBefore);
     const [legacyAssignmentAfter] = await source.query(
       `SELECT to_jsonb(a) - 'assignment_type' - 'temporary_employee_id' - 'rescheduled_due_at' AS saved,

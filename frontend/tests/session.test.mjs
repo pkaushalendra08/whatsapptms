@@ -555,7 +555,7 @@ test('Supervisor navigation and direct routes allow only the permitted modules',
   const role = ['SUPERVISOR'];
   assert.deepEqual(
     getWorkspaceNavItems().filter(({ key }) => canAccessWorkspaceSection(key, role)).map(({ key }) => key),
-    ['overview', 'tasks', 'assistance', 'employees'],
+    ['overview', 'tasks', 'repeat-tasks', 'assistance', 'employees'],
   );
   assert.equal(getWorkspaceLandingPath(role), '/dashboard');
   for (const path of ['/dashboard', '/tasks', '/tasks/new', '/tasks/one/edit', '/tasks/repeat', '/tasks/repeat/schedule', '/assistance', '/employees', '/employees/one', '/my-account']) {

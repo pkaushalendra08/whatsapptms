@@ -3,7 +3,6 @@ import type { NavItem, SectionKey } from '../dashboard/types';
 import { canManageTasks, isAdminRole, isSupervisorRole } from './roles.mjs';
 
 export function canAccessWorkspaceSection(section: SectionKey, roles?: readonly string[]) {
-  if (section === 'repeat-tasks') return isAdminRole(roles);
   return canAccessWorkspacePath(getSectionPath(section), roles ?? []);
 }
 

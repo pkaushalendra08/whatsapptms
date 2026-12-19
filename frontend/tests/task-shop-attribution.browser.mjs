@@ -99,7 +99,8 @@ const records = [psaTask, pdcTask, unassigned, withoutDepartment, unplacedSuperv
 const requests = [];
 const writes = [];
 const rosterGates = new Map();
-let role = 'admin';
+const supervisorRepeatOnly = process.argv.includes('--supervisor-repeat-only');
+let role = supervisorRepeatOnly ? 'supervisor' : 'admin';
 let delayPsa;
 let releasePsa;
 let psaResponseFinished = false;
@@ -120,8 +121,11 @@ async function mock(request) {
   const body = request.postData ? JSON.parse(request.postData) : undefined;
   requests.push({ route, companyId, query, method: request.method, body });
   if (route === '/auth/session') return [200, users[role]];
-  if (route === '/companies') return [200, [saree, realEstate]];
-  if (route.endsWith('/organization')) return [200, route.includes(realEstate.id) ? anOrganization : sareeOrganization];
+  if (route === '/companies') return [200, role === 'admin' ? [saree, realEstate] : [saree]];
+  if (route.endsWith('/organization')) {
+    if (role === 'supervisor') return [200, { ...sareeOrganization, subcategories: [pdc], uncategorizedDepartments: [] }];
+    return [200, route.includes(realEstate.id) ? anOrganization : sareeOrganization];
+  }
   if (route === '/employees') {
     await rosterGates.get(companyId)?.promise;
     return [200, peopleByCompany.get(companyId) ?? []];
@@ -195,7 +199,7 @@ let diagnostics = '';
 browser.stderr.on('data', (chunk) => { diagnostics += chunk; });
 browser.on('error', (error) => { diagnostics += error.message; });
 let socket;
-try {
+async function run() {
   let tab;
   for (let attempt = 0; attempt < 40 && !tab && browser.exitCode === null; attempt++) {
     try {
@@ -376,9 +380,66 @@ try {
   await send('Runtime.enable');
   await send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
   await send('Page.addScriptToEvaluateOnNewDocument', {
-    source: `const role = sessionStorage.getItem('task-shop-test-role') || 'admin';
+    source: `const role = sessionStorage.getItem('task-shop-test-role') || ${JSON.stringify(role)};
       localStorage.setItem('ems-session-v2', JSON.stringify({ revision: role, token: 'preview-' + role, user: ${JSON.stringify(users)}[role] }));`,
   });
+
+  const repeatFrequency = 'Repeat frequency';
+  const scheduleTitle = 'Schedule repeat task';
+  const repeatGroup = (legend) => `[...document.querySelectorAll('fieldset')].find((group) =>
+    group.querySelector(':scope > legend')?.textContent === ${JSON.stringify(legend)})`;
+  const repeatButtons = (legend) => `Array.from((${repeatGroup(legend)})?.querySelectorAll('button') ?? [])`;
+  const dayButton = (legend, label) => `(${repeatButtons(legend)}).find((button) => button.textContent.trim() === ${JSON.stringify(label)})`;
+  const week = 'Days of the week';
+  const monthDropdown = `(${repeatGroup('Days of the month')})?.querySelector('details')`;
+  const monthOptions = `Array.from((${monthDropdown})?.querySelectorAll('input[type="checkbox"]') ?? [])`;
+
+  async function verifySupervisorRepeats() {
+    await click('button[aria-label="Open navigation"]');
+    await wait(`document.querySelector('aside[data-open="true"] nav button[aria-label="Repeat Task"]')?.getBoundingClientRect().left >= 0`);
+    await screenshot('supervisor-repeat-navigation');
+    await click('nav button[aria-label="Repeat Task"]');
+    const createRepeat = 'a[aria-label="Create Repeat Task"]';
+    for (const frequency of ['DAILY', 'WEEKLY', 'MONTHLY']) {
+      await viewport(frequency === 'WEEKLY' ? 1280 : 375, 812);
+      await wait(`location.pathname === '/tasks/repeat' && Boolean(document.querySelector('${createRepeat}'))`);
+      await click(createRepeat);
+      await wait(`${selectedValue(repeatFrequency)} === 'DAILY'`);
+      await type(taskTitle, 'Supervisor ' + frequency);
+      await wait(`Boolean(document.querySelector('${personSearch}'))`);
+      await chooseAssignee(pdcOnly);
+      await choose(repeatFrequency, frequency);
+      if (frequency === 'WEEKLY') {
+        await click('button[title="Schedule repeat task"]');
+        await wait(textVisible('Choose at least one day of the week.'));
+        await evaluate(`(${dayButton(week, 'Mon')}).click()`);
+        await screenshot('supervisor-repeat-weekly');
+      }
+      if (frequency === 'MONTHLY') {
+        await evaluate(`(${monthDropdown}).querySelector('summary').click()`);
+        await evaluate(`(${monthOptions})[14].click()`);
+      }
+      const scheduled = await submit(scheduleTitle, '/tasks/repeat');
+      assert.equal(scheduled.companyId, saree.id);
+      assert.equal(scheduled.body.departmentId, pdcDepartment.id);
+      assert.deepEqual(scheduled.body.assignedEmployeeIds, [pdcOnly.id]);
+      assert.equal(scheduled.body.repeat.frequency, frequency);
+      if (frequency === 'WEEKLY') assert.deepEqual(scheduled.body.repeat.weekdays, [1]);
+      if (frequency === 'MONTHLY') assert.deepEqual(scheduled.body.repeat.monthDays, [15]);
+      assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'));
+    }
+  }
+
+  if (supervisorRepeatOnly) {
+    await viewport(375, 812);
+    await navigate('/tasks');
+    await wait(`Boolean(${taskRow(unplacedSupervisorTask.title)})`);
+    await verifySupervisorRepeats();
+    assert.deepEqual(errors, []);
+    console.log('PASS: Supervisor daily, weekly and monthly repeat-task creation.');
+    console.log('Screenshots: ' + profile);
+    return;
+  }
 
   await viewport(1280, 850);
   await navigate('/tasks');
@@ -765,12 +826,6 @@ try {
   assert.equal(undatedBatch.body.items.length, 2);
   assert.ok(undatedBatch.body.items.every((item) => !Object.hasOwn(item, 'dueDate')));
 
-  const repeatFrequency = 'Repeat frequency';
-  const scheduleTitle = 'Schedule repeat task';
-  const repeatGroup = (legend) => `[...document.querySelectorAll('fieldset')].find((group) =>
-    group.querySelector(':scope > legend')?.textContent === ${JSON.stringify(legend)})`;
-  const repeatButtons = (legend) => `Array.from((${repeatGroup(legend)})?.querySelectorAll('button') ?? [])`;
-  const dayButton = (legend, label) => `(${repeatButtons(legend)}).find((button) => button.textContent.trim() === ${JSON.stringify(label)})`;
   const openRepeat = async () => {
     await openSareeCreation();
     await evaluate('document.querySelectorAll(\'input[name="assignment-mode"]\')[1].click()');
@@ -787,7 +842,6 @@ try {
   await viewport(1280, 850);
   await openRepeat();
   await choose(repeatFrequency, 'WEEKLY');
-  const week = 'Days of the week';
   await wait(`(${repeatButtons(week)}).length === 7`);
   assert.deepEqual(await evaluate(`(${repeatButtons(week)}).map((button) => button.textContent.trim())`),
     ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
@@ -805,9 +859,6 @@ try {
   await openRepeat();
   await screenshot('mobile-repeat-editor');
   await choose(repeatFrequency, 'MONTHLY');
-  const month = 'Days of the month';
-  const monthDropdown = `(${repeatGroup(month)})?.querySelector('details')`;
-  const monthOptions = `Array.from((${monthDropdown})?.querySelectorAll('input[type="checkbox"]') ?? [])`;
   await wait(`(${monthDropdown})?.open === false && (${monthOptions}).length === 31`);
   await evaluate(`(${monthDropdown}).querySelector('summary').click()`);
   await wait(`(${monthDropdown}).open`);
@@ -832,6 +883,8 @@ try {
   await wait(`Boolean(${taskRow(unplacedSupervisorTask.title)})`);
   assert.equal(await evaluate(`Boolean(${taskRow(unplacedSupervisorTask.title)}.querySelector('button[title="Forward task"]'))`), false);
 
+  await verifySupervisorRepeats();
+
   role = 'employee';
   await evaluate(`sessionStorage.setItem('task-shop-test-role', 'employee')`);
   await navigate('/tasks?taskId=' + withoutDepartment.id);
@@ -847,6 +900,10 @@ try {
   assert.deepEqual(errors, []);
   console.log('PASS: Admin assignment company switching, placement, temporary assignments, one-time batch and saved-shop writes, weekly and monthly repeat requests, and unplaced-task forwarding.');
   console.log('Screenshots: ' + profile);
+}
+
+try {
+  await run();
 } catch (error) {
   console.error('Browser diagnostics:', diagnostics.slice(-1500));
   throw error;
